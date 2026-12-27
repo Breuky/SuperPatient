@@ -45,7 +45,9 @@
         </el-table-column>
         <el-table-column label="判定" width="80" align="center">
           <template #default="{ row }">
-            <el-tag v-if="abnormalOf(row) === 1" type="danger" size="small">偏高</el-tag>
+            <el-tag v-if="num(row.valueInput) == null || (num(row.refMin) == null && num(row.refMax) == null)"
+              type="info" size="small">未判定</el-tag>
+            <el-tag v-else-if="abnormalOf(row) === 1" type="danger" size="small">偏高</el-tag>
             <el-tag v-else-if="abnormalOf(row) === 2" class="tag-low" size="small">偏低</el-tag>
             <el-tag v-else type="info" size="small">正常</el-tag>
           </template>
@@ -196,7 +198,7 @@ watch(() => [props.visible, props.result], () => {
 function num(v) {
   if (v === '' || v === null || v === undefined) return null
   const n = Number(v)
-  return Number.isNaN(n) ? null : n
+  return Number.isFinite(n) ? n : null
 }
 
 /* ---------------- 未匹配项 → 建成用户自己的指标 ---------------- */

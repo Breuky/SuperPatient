@@ -324,6 +324,11 @@ public class ReportExtractionService {
 
         if (value == null) {
             c.setValueText(rawValue);
+            c.setUnit(unitText == null ? indicator.getUnit() : unitText);
+            var unit = UnitNormalizer.normalize(unitText, indicator.getUnit());
+            if (unit.factor() == null || unit.converted()) {
+                warnings.add("限定结果无法自动换算，请按目标单位人工核对");
+            }
             if ("number".equals(indicator.getValueType())) {
                 warnings.add("结果含限定符或非数值，将保留原文，不作为精确数值绘图");
             }

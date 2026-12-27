@@ -270,8 +270,8 @@ public class InsightService {
             item.put("indicator", v.getIndicatorName());
             item.put("value", v.getValueDecimal() != null ? v.getValueDecimal() : v.getValueText());
             item.put("unit", v.getUnit());
-            item.put("ref_min", v.getRefMin());
-            item.put("ref_max", v.getRefMax());
+            item.put("ref_min", v.getNormalMin());
+            item.put("ref_max", v.getNormalMax());
             item.put("is_abnormal", v.getIsAbnormal());
             values.add(item);
             if (v.getIsAbnormal() != null && v.getIsAbnormal() != 0) {

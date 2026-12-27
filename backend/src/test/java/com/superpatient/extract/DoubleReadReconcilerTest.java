@@ -18,6 +18,18 @@ class DoubleReadReconcilerTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
+    void numericArbitrationCannotEraseBound() {
+        var limited = candidate(1, "test", null, "g/L");
+        limited.setValueText("<0.04");
+        var numeric = candidate(1, "test", "0.04", "g/L");
+        var result = DoubleReadReconciler.merge(vo(numeric), vo(limited), Map.of(
+                "id:1", new DoubleReadReconciler.Arbitration(new BigDecimal("0.04"), "test")));
+        assertEquals("<0.04", result.getCandidates().getFirst().getValueText());
+        assertNull(result.getCandidates().getFirst().getValueDecimal());
+        assertNull(DoubleReadReconciler.parseValue("<0.04"));
+    }
+
+    @Test
     void identicalReadsProduceNoConflict() {
         ExtractResultVO a = vo(candidate(38, "平均红细胞血红蛋白浓度", "340", "g/L"));
         ExtractResultVO b = vo(candidate(38, "平均红细胞血红蛋白浓度", "340", "g/L"));

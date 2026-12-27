@@ -270,8 +270,8 @@ class ToolBox:
                 "indicator": v.get("indicatorName"),
                 "value": v.get("valueDecimal") if v.get("valueDecimal") is not None else v.get("valueText"),
                 "unit": v.get("unit"),
-                "ref_min": v.get("refMin"),
-                "ref_max": v.get("refMax"),
+                "ref_min": v.get("normalMin", v.get("refMin")),
+                "ref_max": v.get("normalMax", v.get("refMax")),
                 "ref_text": v.get("refText"),
                 "is_abnormal": v.get("isAbnormal"),
             })

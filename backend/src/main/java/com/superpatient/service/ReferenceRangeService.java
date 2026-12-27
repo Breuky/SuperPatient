@@ -87,7 +87,9 @@ public class ReferenceRangeService {
             }
         }
         if (best == null) return null;
-        return new Resolved(best.getRefMin(), best.getRefMax(), best.getRefText(), best.getSource());
+        String source = best.getSource();
+        return new Resolved(best.getRefMin(), best.getRefMax(), best.getRefText(),
+                source == null || source.isBlank() || "report".equals(source) || "default".equals(source) ? "rule" : source);
     }
 
     private static boolean genderMatches(ReferenceRange rule, Integer gender) {
