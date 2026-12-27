@@ -2,7 +2,7 @@
 
 > **Base URL**：`http://localhost:8080`
 > **认证**：除登录、注册外，所有接口都需要请求头 `token: <JWT>`
-> **请求/响应格式**：`application/json`（上传接口为 `multipart/form-data`）
+> 普通请求与响应使用 `application/json`。文件上传与直接识别使用 `multipart/form-data`。文件读取及 Excel 下载返回二进制数据，流式问答使用 `text/event-stream`。
 
 ## 统一响应
 
@@ -17,7 +17,7 @@
 
 分页响应的 `data` 为 `{ "total": 50, "rows": [...] }`。
 
-鉴权失败返回 HTTP 401（无响应体）；访问他人数据返回 `code=0` 且提示「无权访问」。
+鉴权失败返回 HTTP 401。业务错误通常返回 `code=0`，文件读取、工作簿下载与流式请求还需检查 HTTP 状态和响应类型。示例 ID 与数值仅演示格式，请使用当前账号实际可访问的资源。
 
 ---
 
@@ -72,7 +72,7 @@
 
 `GET /api/auth/profile`
 
-返回结构同上面的 `userInfo`。`gender` / `birthDate` 用于参考区间匹配，未填时该用户只能使用指标默认区间。
+返回结构同上面的 `userInfo`。`gender` / `birthDate` 用于参考区间匹配，缺少某项时跳过依赖该信息的规则。
 
 ### 1.4 更新个人信息
 
@@ -102,6 +102,12 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 ```json
 { "code": 1, "data": { "recordCount": 12, "indicatorCount": 9 }, "msg": "success" }
 ```
+
+### 1.7 全部记录概览
+
+`GET /api/statistics/overview`
+
+返回本人的 `totalRecords`、`firstDate`、`lastDate`、`totalValues`、`abnormalValues`、分类计数 `categories` 和异常频次靠前的指标 `topAbnormal`。
 
 ---
 
@@ -163,14 +169,16 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 公共指标（`ownerId = 0`）由系统维护，以上四个接口对它的写入一律返回「指标不存在或无权修改」。
 同分类下不允许重名：新建或改名时与公共库或自己的指标撞名，返回「该分类下已有同名指标」。
 
+已有历史值的私有指标不能更改分类、单位或值类型。停用后不能再用该指标写入新值，已有数值趋势仍可查看。启停时同步刷新相关随访。
+
 ---
 
 ## 四、参考区间规则
 
-同一指标在不同性别/年龄段区间不同。判定优先级：
+参考规则按检查日期计算年龄。详情或趋势中已有快照时以快照为准，新写入数值按如下顺序选取区间。
 
 ```
-报告照片上印的区间（exam_value.ref_*）
+报告自带区间或显式提供的非默认快照
         ↓ 没有
 性别/年龄规则命中（reference_range）
         ↓ 没有
@@ -216,7 +224,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | source | String | 否 | 来源说明 |
 | priority | Integer | 否 | 越大越优先，默认 0 |
 
-**匹配规则**：性别与年龄需同时命中；命中项先比 `priority`，再比具体程度（性别+年龄 &gt; 仅性别 &gt; 仅年龄），最后取年龄区间更窄的一条。用户未填出生日期时，限定年龄的规则会被跳过。
+**匹配规则**：性别与年龄需同时命中；按 `priority` 加权评分，限定性别加 100 分，限定任一年龄边界加 50 分，取最高分。用户未填出生日期时，限定年龄的规则会被跳过。
 
 ---
 
@@ -244,7 +252,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 |------|------|------|------|
 | categoryId | Integer | 否 | 按分类筛选 |
 | startDate | String | 否 | `yyyy-MM-dd` |
-| endDate | String | 否 | `yyyy-MM-dd` |
+| endDate | String | 否 | `yyyy-MM-dd`，含截止日全天，查询上界为次日零点之前 |
 | page | Integer | 否 | 默认 1 |
 | pageSize | Integer | 否 | 默认 20 |
 
@@ -264,6 +272,8 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 }
 ```
 
+`imageUrl` 表示首图。前端跨页选中两条记录后读取各自详情，用 `indicatorId` 对齐并按检查时间比较。缺项或单位不同不计算差值。
+
 ### 5.2 检查记录详情
 
 `GET /api/records/{id}`
@@ -275,13 +285,14 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
     "id": 10, "userId": 1, "categoryId": 1, "categoryName": "抽血",
     "examDate": "2026-08-01T09:00", "hospital": "市第一人民医院",
     "doctor": "王医生", "notes": null, "imageUrl": "/api/files/3",
+    "imageUrls": ["/api/files/3", "/api/files/4"],
     "values": [
       {
         "id": 41, "indicatorId": 1, "indicatorName": "血红蛋白",
         "unit": "g/L", "valueType": "number",
         "valueDecimal": 128.0, "valueText": null,
         "normalMin": 130.0, "normalMax": 175.0,
-        "refMin": null, "refMax": null, "refText": null,
+        "refMin": 130.0, "refMax": 175.0, "refText": null,
         "refSource": "rule", "rawName": null, "rawUnit": null,
         "isAbnormal": 2, "abnormalText": "偏低"
       }
@@ -291,15 +302,15 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 }
 ```
 
-字段说明：
+`imageUrls` 按保存顺序返回，旧版 `imageUrl` 保留首图。以下字段属于 `values` 中的每一项。
 
 | 字段 | 说明 |
 |------|------|
 | normalMin / normalMax | **生效**的参考区间 |
-| refMin / refMax / refText | 本次报告的快照区间，为空表示该值没存快照 |
-| refSource | `report`=报告印刷 / `rule`=规则推算 / `default`=指标默认 |
+| refMin / refMax / refText | 报告或规则的数值快照以及区间原文。默认值不冻结，原文可为空 |
+| refSource | `report` 表示报告，`rule` 或具体来源名表示规则，`default` 表示指标默认值 |
 | rawName / rawUnit | 抽取得到的报告原文，用于回溯 |
-| isAbnormal | 0=正常 1=偏高 2=偏低，写入时按生效区间算好 |
+| isAbnormal | 1 偏高，2 偏低，0 未标记。文本值或无可用边界时也可能为 0，不能据此推断正常 |
 
 ### 5.3 新增检查记录
 
@@ -308,12 +319,13 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | categoryId | Integer | 是 | 检查分类 |
-| examDate | String | 是 | `yyyy-MM-ddTHH:mm:ss` |
+| examDate | String | 是 | 本地日期时间，如 `2026-03-28T09:30`，日期不能晚于今天 |
 | hospital | String | 否 | 检查医院 |
 | doctor | String | 否 | 开单/主治医生 |
 | notes | String | 否 | 备注 |
-| imageUrl | String | 否 | 上传接口返回的地址 |
-| values | Array | 是 | 指标值列表 |
+| imageUrls | String[] | 否 | 最多 6 个本人上传的 `/api/files/{id}` 路径，顺序保留，优先于单图字段 |
+| imageUrl | String | 否 | 兼容单图，`imageUrls` 未提供时使用 |
+| values | Array | 否 | 指标值列表，省略或空数组时不写入指标值 |
 
 `values` 每项：
 
@@ -322,37 +334,56 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | indicatorId | Integer | 是 | 指标 ID |
 | valueDecimal | BigDecimal | 否 | 数值型 |
 | valueText | String | 否 | 文本型 |
-| refMin / refMax | BigDecimal | 否 | 本次报告的参考区间 |
+| refMin / refMax | BigDecimal | 否 | 目标单位下的区间，可只提供一侧。下限不得大于上限 |
+| refSource | String | 否 | 有数值边界且未标来源时按 `report` 处理，`default` 不冻结边界 |
 | refText | String | 否 | 区间原文 |
 | rawName / rawUnit | String | 否 | 报告原文（抽取溯源） |
+
+每项必须且只能提供一个 `valueDecimal` 或非空白 `valueText`，零是有效数值。`<0.04` 等限定结果用 `valueText` 保存。指标须存在、启用、本人可用且属于记录分类，同一次检查不得重复。数值按指标目标单位提交，`rawUnit` 只用于溯源与兼容性检查，保存接口不会再做数值换算。任一项校验失败会回滚整条记录。
 
 ```json
 {
   "categoryId": 1,
   "examDate": "2026-08-01T09:00:00",
   "hospital": "市第一人民医院",
+  "imageUrls": ["/api/files/3", "/api/files/4"],
   "values": [
-    { "indicatorId": 1, "valueDecimal": 128 },
-    { "indicatorId": 14, "valueDecimal": 300 }
+    { "indicatorId": 1, "valueDecimal": 132, "rawName": "HGB", "rawUnit": "g/dL" },
+    { "indicatorId": 18, "valueText": "<0.04" }
   ]
 }
 ```
 
 响应返回 `id`、`abnormalCount` 与每项判定结果。
 
-> 传入 `refMin/refMax` 时按报告区间判定并落快照；不传则依次尝试规则表、指标默认值。
+> 若只提供一侧报告边界，仅用该侧判断。若两侧都未提供，或来源为 `default`，则按检查当天适用的规则、指标默认值依次回退。校对后发送新值时，请清空由抽取预览推算的非报告边界，以便服务端按最终检查日选取规则。
 
 ### 5.4 更新检查记录
 
 `PUT /api/records/{id}`
 
-请求体同新增，但 `categoryId` 不可改；`values` 传了就**全量覆盖**（先删后插），不传则只更新记录本身。
+分类不能更改。以下两组字段分别处理。
+
+| 提交内容 | 保存行为 |
+|---|---|
+| 省略 `values` 或传 `null` | 保留原指标值和快照。仅改检查日期不会重写这些值 |
+| `values: []` | 清空全部指标值 |
+| 非空 `values` | 全量替换，需一并提交要保留的项 |
+| 两个图片字段均省略或为 `null` | 保留已有照片引用 |
+| `imageUrls: []` | 清空引用，不删除已上传文件 |
+| 非空 `imageUrls` 或兼容的 `imageUrl` | 按提交顺序替换，需包含仍要保留的旧图 |
 
 ### 5.5 删除检查记录
 
 `DELETE /api/records/{id}`
 
-级联删除该记录下所有指标值。
+级联删除记录下的指标值，并更新受影响指标的随访。
+
+### 5.6 导出工作簿
+
+`GET /api/records/{id}/workbook`
+
+请求携带 `token`。成功后按 `Content-Disposition` 下载 XLSX 二进制内容，类型为 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`。记录不存在返回 HTTP 404。客户端应先判断响应类型，避免将业务错误当成工作簿。PDF 由浏览器打印功能生成。
 
 ---
 
@@ -362,7 +393,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 
 `GET /api/trends?indicatorId={id}`
 
-可选 `startDate` / `endDate`。
+可选 `startDate` 和 `endDate`，均为 `yyyy-MM-dd`，包含截止日全天。一次查询一个指标，只返回数值点。前端多图分别请求，不按数组下标对齐不同指标。
 
 ```json
 {
@@ -372,16 +403,16 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
                    "normalMin": 4.0, "normalMax": 10.0 },
     "points": [
       { "recordId": 4, "examDate": "2025-09-15", "value": 6.8,
-        "isAbnormal": 0, "refMin": 4.0, "refMax": 10.0, "refText": "4.0-10.0" },
+          "isAbnormal": 0, "refMin": 4.0, "refMax": 10.0, "refText": "4.0-10.0", "refSource": "report" },
       { "recordId": 5, "examDate": "2025-10-20", "value": 5.4,
-        "isAbnormal": 0, "refMin": 3.5, "refMax": 9.5, "refText": "3.5-9.5" }
+          "isAbnormal": 0, "refMin": 3.5, "refMax": 9.5, "refText": "3.5-9.5", "refSource": "report" }
     ]
   },
   "msg": "success"
 }
 ```
 
-> `points[].refMin/refMax` 是该点自己的参考区间；前端画参考带时按点取值，才能体现"不同医院区间不同"。
+> `points[].refMin/refMax` 是该点生效的区间，`refSource` 标记来源。优先采用快照，缺失时按当次检查日匹配规则，再使用指标默认值。只有一侧的边界不会用另一来源补全。
 
 ### 6.2 可查趋势的指标
 
@@ -418,6 +449,8 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 
 ## 八、化验单抽取
 
+### 8.1 识别已上传的单张图片
+
 `POST /api/parse/report`
 
 把图片交给多模态模型抽取指标，**只返回候选值，不落库**。前端在校对页确认后再调 `POST /api/records`。
@@ -426,19 +459,19 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 { "imageUrl": "/api/files/12", "categoryId": 1, "doubleRead": false }
 ```
 
-`doubleRead` 为 `true` 时走**精读**：同一张图识别两次，逐行比对，只对两次不一致的行再调一次模型仲裁。耗时与成本约 2-3 倍，默认关闭（可用环境变量 `DOUBLE_READ=true` 改默认值）。
+`doubleRead=true` 启用精读。系统对同一图片识别两次，比较候选并对可仲裁的冲突尝试再次读取。比较符限定的文本结果不能用单个数字覆盖。省略时使用 `DOUBLE_READ` 配置，默认关闭。
 
 冲突行在候选里多一个 `conflict` 字段：
 
 ```json
-"conflict": {
+{ "conflict": {
   "first": 34, "second": 340, "resolved": 340,
   "reason": "参考区间 316-354，34 少一位",
   "agreement": false, "missingInOneRead": false
-}
+} }
 ```
 
-`resolved` 为空表示仲裁也看不清，此时保留第一次读到的值，两个数一起交给用户判断。
+`resolved` 为空表示没有确定的仲裁数值，需回到原图核对。下例为抽取接口响应。
 
 ```json
 {
@@ -453,7 +486,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
         "rawName": "WBC", "indicatorId": 2, "indicatorName": "白细胞计数",
         "unit": "10^9/L", "rawUnit": "10^9/L",
         "valueDecimal": 3.2, "valueText": null,
-        "refMin": 4.0, "refMax": 10.0, "refText": "4.0-10.0",
+        "refMin": 4.0, "refMax": 10.0, "refText": "4.0-10.0", "refSource": "report",
         "isAbnormal": 2, "matchType": "alias", "confidence": 0.95, "warning": null
       }
     ],
@@ -472,11 +505,11 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | unmatched | 指标库里没有的项，需用户手动指定或丢弃 |
 | warning | 单位换算、数值超出合理范围等提示 |
 
-模型由 `app.llm.provider` 控制：`mock`（默认，返回固定样本）/ `qwen`（需 `DASHSCOPE_API_KEY`）。
+`app.llm.provider` 支持 `mock`（默认固定样本）、`qwen` 和 `openai`。真实模型必须支持图像输入。抽取会按支持的单位关系换算数值和报告区间，规则与指标默认边界已经使用目标单位。请检查 `warning`、`rawUnit`、`valueText` 和 `refSource` 后再保存。
 
 ---
 
-### 8.2 直接传图识别（不留存）
+### 8.2 直接识别单张图片
 
 `POST /api/parse/report-image`（multipart/form-data）
 
@@ -486,16 +519,16 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | categoryId | 检查分类 |
 | doubleRead | 可选，true 走精读 |
 
-服务端只在内存里处理，**不写磁盘、不建 upload_file 记录**，识别结束即丢弃。前端默认走这个接口；勾选「保留报告照片」才会调用上传接口 + `/report`。响应结构与 `/report` 完全一致。
+此接口不创建 `upload_file` 记录或持久保存报告原图，响应结构与 `/api/parse/report` 一致。Web 每次最多选 6 张，逐张调用本接口，再合并校对。识别出的检查日期不一致时需分开录入，每个指标只能选一行。选择保留新增照片时，点击保存才逐张调用 `/api/files/upload` 并将路径写入 `imageUrls`。两种识别入口共享限流，每张图单独请求。若 HTTP 429 携带 1 到 60 秒的整数 `Retry-After`，Web 等待后只重试当前页一次。离开表单会取消等待和在途请求，网络超时不自动重试。
 
 ## 九、随访提醒
 
-基于**用户自己的历史复查间隔**推算的待办，不包含医疗建议，也不调用模型。
+服务端依据用户的历史间隔生成待办。模型可在后台补充 `note`，不参与到期日或优先级计算。
 
 规则（全部确定性）：
 
-1. 最近一次结果异常就生成提醒——**不必等到期**，到期与否只影响界面上的紧迫度
-2. 至少 2 次记录才能算出「既往间隔中位数」
+1. 最新结果有异常标记且存在有效历史间隔时产生提醒，无需等到到期。
+2. 最多取最近 6 次记录，相邻日期的正间隔参与中位数计算。同日间隔为零，不参与计算。
 3. 连续 2 次异常 → 间隔减半，标记高优先级
 4. 指标有了更新的检查、或最新结果恢复正常 → 旧待办自动关闭
 
@@ -505,7 +538,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 
 `GET /api/follow-ups`
 
-读取时会重算一次（幂等），返回 `pending` 项，按优先级、到期日排序。
+每个服务实例首次读取该用户时核对历史记录，之后在记录新增、修改、删除或指标启停时更新受影响项。列表返回 `pending` 项，按优先级、到期日排序。`note` 可能暂时为空，界面可先展示 `reason`。
 
 ```json
 {
@@ -538,13 +571,13 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 { "status": "dismissed" }
 ```
 
-`done` = 已经复查过；`dismissed` = 这次不想看到。被忽略的提醒不会复活，但下一次检查后仍会按新数据重新计算。
+`done` 表示完成，`dismissed` 表示忽略，`pending` 可恢复待办。后续检查会触发重新核对。
 
 ---
 
 ## 十、报告解读（Agent）
 
-记录详情页的对话接口。模型拿到 `recordId` 和问题后自己决定调哪些只读工具（`find_indicator` / `list_records` / `get_record` / `get_trend` / `get_reference_rules`），Java 负责鉴权、证据包、免责声明与降级。
+记录详情与全局助手共用解读接口。Java 负责鉴权、数据范围、日志、免责声明和降级。Python 可查询记录、趋势、规则和知识条目，也可通过专用工具读写用户记忆。完整工具列表见 [Agent 指南](agent/README.md)。
 
 ### 10.1 提问
 
@@ -564,8 +597,8 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 
 | 字段 | 说明 |
 |---|---|
-| `mode` | `agent`（默认，工具调用循环）/ `simple`（证据包单次生成，仅兜底） |
-| `history` | 之前的问答，最多取最近 8 轮、每轮 600 字；不传即为新一轮对话 |
+| `mode` | `agent` 默认使用工具。`simple` 对单条记录的证据包做一次生成，也依赖模型服务 |
+| `history` | 取最近 8 条消息，每条截取前 600 个字符。使用 `user` 或 `assistant` 角色，省略表示不带对话上下文 |
 | `recordId` | 可选。带上是「针对这一次检查」（记录详情页）；不传则范围是当前用户全部记录（侧栏 AI 助手） |
 
 响应：
@@ -583,6 +616,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
     "capability": "L1",
     "outOfScope": false,
     "scopeNote": "",
+    "sources": { "45": "2026-06-15" },
     "turns": 2,
     "trace": [{ "tool": "list_records", "args": { "limit": 10 }, "ms": 14, "ok": true }],
     "usage": { "total_tokens": 2103 },
@@ -620,6 +654,27 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 
 按题型（异常概览、趋势对比、跨记录、单指标取值、总体概括、越界提问）聚合条数、平均轮数、平均工具次数、平均 token、平均耗时与降级次数。
 
+### 10.4 流式提问
+
+`POST /api/insights/report/stream`
+
+请求体与 10.1 相同。使用支持 POST 的流式客户端，例如 `fetch`。携带 `token`、`Content-Type: application/json` 和 `Accept: text/event-stream`。先检查 HTTP 状态，401 或 429 可能在流建立前返回。
+
+成功建立后按 SSE 空行分隔事件，将每个 `data` 的内容按 JSON 解析。`progress` 给出步骤文案，`result` 直接给出 10.1 的 `data` 对象，不含外层 `code`。下例省略部分结果字段。
+
+```text
+event: progress
+data: "正在核对检查范围"
+
+event: result
+data: {"mode":"agent","summary":"已读取最近一次检查。","sources":{"45":"2026-06-15"},"degraded":false}
+
+```
+
+若流内失败，`error` 事件携带 JSON 字符串。客户端收到 `result` 或 `error` 即可结束等待。规则降级仍可返回 `result`，检查 `degraded` 与 `warnings`。流中传输查询进度和最终回答，不逐字输出。
+
+`sources` 的键为记录 ID 字符串，值为日期或日期时间，可用 `/records/45` 之类的前端路由回看原记录。该集合记录查过的报告，不表示每句话都有独立引用。知识出处见 `knowledge.hits`。
+
 ---
 
 ## 限流
@@ -632,12 +687,12 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 
 | 接口 | 维度 | 限额 |
 |---|---|---|
-| POST /auth/login | IP | 10 次 / 分钟 |
-| POST /auth/login | 账号 | 5 次 / 10 分钟（成功清零） |
-| POST /auth/register | IP | 3 次 / 小时 |
-| POST /parse/report | 用户 | 20 次 / 天、3 次 / 分钟 |
-| POST /insights/report | 用户 | 100 次 / 天、10 次 / 分钟 |
-| POST /files/upload | 用户 | 30 次 / 天 |
+| POST /api/auth/login | IP | 10 次 / 分钟 |
+| POST /api/auth/login | 账号 | 5 次 / 10 分钟（成功清零） |
+| POST /api/auth/register | IP | 3 次 / 小时 |
+| POST /api/parse/report 与 /api/parse/report-image | 用户，共享 | 20 次 / 天、3 次 / 分钟 |
+| POST /api/insights/report 与 /api/insights/report/stream | 用户，共享 | 100 次 / 天、10 次 / 分钟 |
+| POST /api/files/upload | 用户 | 30 次 / 天 |
 
 ## 接口汇总
 
@@ -649,6 +704,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | PUT | `/api/auth/profile` | 更新个人信息 | 是 |
 | POST | `/api/auth/logout` | 登出 | 是 |
 | GET | `/api/auth/statistics` | 统计信息 | 是 |
+| GET | `/api/statistics/overview` | 全部记录概览 | 是 |
 | GET | `/api/categories` | 分类列表 | 是 |
 | POST | `/api/categories` | 新增分类 | 是 |
 | PUT | `/api/categories/{id}` | 更新分类 | 是 |
@@ -658,7 +714,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | PUT | `/api/indicators/{id}` | 更新指标 | 是 |
 | PUT | `/api/indicators/{id}/status` | 启用/禁用指标 | 是 |
 | DELETE | `/api/indicators/{id}` | 删除指标 | 是 |
-| GET | `/api/indicators/{id}/reference-ranges` | 参考区间规则 | 是 |
+| GET | `/api/indicators/{indicatorId}/reference-ranges` | 参考区间规则 | 是 |
 | POST | `/api/reference-ranges` | 新增规则 | 是 |
 | PUT | `/api/reference-ranges/{id}` | 更新规则 | 是 |
 | DELETE | `/api/reference-ranges/{id}` | 删除规则 | 是 |
@@ -667,6 +723,7 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | DELETE | `/api/focus-indicators/{indicatorId}` | 取消关注 | 是 |
 | GET | `/api/records` | 记录列表 | 是 |
 | GET | `/api/records/{id}` | 记录详情 | 是 |
+| GET | `/api/records/{id}/workbook` | 导出 XLSX | 是 |
 | POST | `/api/records` | 新增记录 | 是 |
 | PUT | `/api/records/{id}` | 更新记录 | 是 |
 | DELETE | `/api/records/{id}` | 删除记录 | 是 |
@@ -674,7 +731,20 @@ JWT 无状态，服务端不维护会话，此接口仅用于前端统一调用�
 | GET | `/api/trendable-indicators` | 可查趋势指标 | 是 |
 | POST | `/api/files/upload` | 上传图片 | 是 |
 | GET | `/api/files/{id}` | 读取图片（仅上传者） | 是 |
-| POST | `/api/parse/report` | 化验单抽取 | 是 |
+| POST | `/api/parse/report` | 识别已上传图片 | 是 |
+| POST | `/api/parse/report-image` | 直接识别单图 | 是 |
+| GET | `/api/follow-ups` | 待复查列表 | 是 |
+| PUT | `/api/follow-ups/{id}` | 更新提醒状态 | 是 |
+| POST | `/api/insights/report` | JSON 解读 | 是 |
+| POST | `/api/insights/report/stream` | SSE 解读 | 是 |
+| GET | `/api/insights/logs` | 本人调用日志 | 是 |
+| GET | `/api/insights/stats` | 按题型统计 | 是 |
+| GET | `/api/hospitals` | 医院白名单 | 是 |
+| GET | `/api/knowledge` | 知识条目 | 是 |
+| GET | `/api/memory` | 读取记忆 | 是 |
+| POST | `/api/memory` | 保存记忆 | 是 |
+| DELETE | `/api/memory/{id}` | 删除一条记忆 | 是 |
+| DELETE | `/api/memory` | 清空记忆 | 是 |
 
 ---
 
@@ -755,7 +825,7 @@ GET /api/knowledge
 
 ## 十三、长期记忆
 
-只接受用户亲口说的偏好与事实，**拒绝推断类内容**（`kind` 只允许 `preference` / `fact`）。记忆只影响表达方式，不作为检查数据。
+`kind` 只允许 `preference` 和 `fact`，用于保存用户表达偏好和自述事实。记忆不能用作检查数据。Web 会话按用户和记录范围隔离在当前标签页，删除会话或退出登录不清除服务端长期记忆和调用日志。
 
 ### 13.1 我的记忆
 
@@ -783,11 +853,12 @@ DELETE /api/memory         清空全部（软删）
 
 ## 十四、解读接口的扩展字段
 
-`POST /api/insights/report` 的返回体在原字段之外增加了四块，供前端按类型渲染：
+JSON 解读的 `data` 与 SSE 的 `result` 使用相同的字段。客户端应兼容空值和缺省字段。
 
 | 字段 | 何时出现 | 说明 |
 |---|---|---|
-| capability | 总是 | L0 数据查询 / L1 数据解释 / L2 医学判断 / L3 服务代办 |
+| sources | 有记录来源时 | 记录 ID 到日期的映射，可为空对象 |
+| capability | 有能力分级时 | L0 数据查询 / L1 数据解释 / L2 医学判断 / L3 服务代办 / OFF_TOPIC 无关问题 |
 | triage | 调用了 suggest_departments | `{departments:[{name,score,reasons}], based_on:[…], note}` |
 | hospitals | 调用了 find_hospitals | `{hospitals:[…], note}` |
 | knowledge | 调用了 search_knowledge | `{hits:[{text,source_title,source_id,locator}], note}` |

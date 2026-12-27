@@ -1,83 +1,71 @@
-# Agent 服务
+# 报告解读服务
 
-报告解读的 Python 侧，**只用标准库**，不需要 pip 安装任何依赖。
+Python 服务负责工具编排和生成回答，使用标准库，不直接连接数据库。Spring Boot 负责用户鉴权、数据访问、日志、免责声明和失败时的规则摘要。浏览器只请求 Java 接口。
 
-## 为什么单独一个进程
+## 启动与验证
 
-| 层 | 位置 | 性质 |
-|---|---|---|
-| 取数、鉴权、落库、免责声明、降级 | Spring Boot | 确定性、有副作用 |
-| prompt 编排、工具调用决策 | 本服务 | 概率性、无状态、无副作用 |
+在仓库根目录的第一个 PowerShell 终端启动 Python 3.12。
 
-本服务**不连数据库**，所有数据通过 Java 的只读接口取，鉴权沿用用户自己的 JWT（由 Java 透传）。
-
-## 换模型端点
-
-默认 DashScope（通义）。换成任意 OpenAI 兼容端点（DeepSeek / 智谱 / 本地 vLLM）只需三个环境变量，代码不动：
-
-```bash
-export AGENT_MODEL=deepseek-chat
-export AGENT_LLM_BASE_URL=https://api.deepseek.com
-export AGENT_API_KEY=sk-...
+```powershell
 python agent/server.py --port 8001
 ```
 
-端点优先级：请求头 `X-Llm-Base`（Java 透传）> `AGENT_LLM_BASE_URL` > `LLM_BASE_URL` > 内置 DashScope。
-个别端点不支持 `tool_choice=required`，代码会自动退回 `auto` 重试一次。
+在第二个终端检查服务，然后从后端目录启动 Java。请先按[项目快速开始](../README.md#快速开始)准备数据库和凭据。
 
-注意：`deepseek-reasoner` 这类推理模型不支持 function calling，只能用 `deepseek-chat`。
-
-## 启动
-
-```bash
-python agent/server.py --port 8001
-# 后端启动时打开开关
-AGENT_ENABLED=true mvn spring-boot:run
+```powershell
+Invoke-RestMethod http://127.0.0.1:8001/health
+Set-Location backend
+$env:AGENT_ENABLED = "true"
+mvn spring-boot:run
 ```
 
-## 只允许一个实例
+Python 监听 `127.0.0.1`。端口占用时应检查已运行实例。健康检查只能验证进程可达。请再登录 Web，在记录详情发起一次查询，检查 `mode`、`degraded`、`trace` 与 `sources`。本人的调用记录可在 `/insight-logs` 查看。
 
-Windows 下 `HTTPServer.allow_reuse_address=True` 会让**两个进程同时绑定 8001**，请求随机落到旧实例，表现为"改了配置不生效"或"莫名其妙的 401"。本服务已改成 `allow_reuse_address = False`：端口被占时直接报错退出。
+### 后端进程的环境变量
 
-## 两种模式
+| 名称 | 用途 |
+|---|---|
+| `AGENT_ENABLED` | 默认关闭。启用后才请求 Python 服务 |
+| `AGENT_BASE_URL` | Python 地址，默认 `http://127.0.0.1:8001` |
+| `AGENT_MODEL` | 问答模型，默认 `qwen-plus`。工具模式需支持工具调用 |
+| `AGENT_API_KEY` | 问答密钥，未设时 Java 复用抽取密钥 |
+| `AGENT_LLM_BASE_URL` | 兼容模型端点，与 Python 服务地址分开配置 |
 
-| 端点 | 模式 | 说明 |
-|---|---|---|
-| `POST /agent/summarize` | simple | Java 已经组装好证据包，这里只做一次生成，0 次工具调用 |
-| `POST /agent/report-insight` | agent | 只拿到 `recordId` + 问题，模型自己决定查什么 |
+请在启动 Java 前配置凭据，避免将密钥写进仓库、浏览器或截图。Java 会传递 `X-Llm-Key`、`X-Llm-Model` 和可选的 `X-Llm-Base`。端点未指定时，Python 依次读取自身的 `AGENT_LLM_BASE_URL`、`LLM_BASE_URL`，再使用内置的 DashScope 地址。工具查询使用 `X-User-Token` 和请求中的 `javaBase` 回调本机后端。请勿公开暴露内部服务。
 
-工具选择只发生在 `tools` 参数这一层：能力由 schema 声明，"什么时候用"写在各自的 `description` 里。系统提示词只写目标、硬约束和输出格式，**不写"哪类问题用哪个工具"**——那样等于把规划写死。是否必须先取数由代码强制（首轮 `tool_choice=required`），不靠提示词提醒。
+## 请求如何流转
 
-## 可用的只读工具
+| 内部请求 | 行为 |
+|---|---|
+| `GET /health` | 进程健康检查 |
+| `POST /agent/report-insight` | 默认 `agent` 模式，可带记录 ID、问题与上下文。未指定记录时在当前用户的记录范围内查询 |
+| `POST /agent/summarize` | `simple` 模式使用 Java 为单条记录准备的证据包，一次生成，不调用工具 |
+| `POST /agent/followup-note` | 为已有随访补充文案。提醒生成、到期日与优先级仍由 Java 规则计算 |
+
+前端可向 `/api/insights/report` 请求完整 JSON，也可向 `/api/insights/report/stream` 发送 POST 获取 SSE。后者先报告查询步骤，再交付完整回答。Java 与 Python 之间在工具模式下使用 `stream=true` 和 NDJSON，每行是进度对象或包含 `ok` 的最终对象。两段传输格式不同，见[接口示例](../api.md#104-流式提问)。
+
+`simple` 也需要 Python 和模型密钥。未启用服务、工具读取全部失败、调用超时或无法完成生成时，Java 可以返回 `degraded=true`、`mode=rule` 与原因。没有指定记录时无法生成单记录证据包。
+
+## 工具与数据范围
 
 | 工具 | 用途 |
 |---|---|
-| `find_indicator(keyword)` | 「血脂」→ 具体指标 id；同时查可选指标与「有历史但已停用」的指标 |
-| `overview()` | 全部记录的宏观统计：次数、时间范围、分类计数、异常 Top5 |
-| `get_record(record_id)` | 本次各项值、单位、参考区间、异常标记 |
-| `get_trend(indicator_id, limit)` | 该指标历史序列 |
-| `get_reference_rules(indicator_id)` | 性别/年龄区间规则 |
+| `find_indicator`、`get_reference_rules` | 查找指标与参考规则 |
+| `overview`、`list_records` | 统计概览与最近记录 |
+| `get_record`、`get_trend` | 读取报告详情和数值时间序列 |
+| `suggest_departments`、`find_hospitals` | 查询科室匹配和医院白名单，不代办预约 |
+| `search_knowledge` | 检索知识条目和来源位置 |
+| `recall_memory` | 读取当前用户的表达偏好和自述事实 |
+| `remember_memory` | 通过 `POST /api/memory` 写入偏好或自述事实，允许的类型为 `preference` 和 `fact` |
 
-## 护栏
+记录、趋势和规则工具只读。写入长期记忆不会修改检查结果，也不能用记忆代替检查证据。`list_records`、`get_record` 和 `get_trend` 会登记查过的记录，`sources` 将记录 ID 映射到日期，便于回看。知识出处单独存放在 `knowledge.hits`。来源列表不能保证每句话都已核实。
 
-| 机制 | 说明 |
-|---|---|
-| 最大轮数 6 / 超时 20s | 超了强制收尾 |
-| 重复调用拦截 | 同样的工具+参数第二次直接回 error，逼模型换策略 |
-| 首轮强制取数 | trace 为空时 `tool_choice=required`，拿到数据后回到 `auto`；不依赖模型"愿不愿意查" |
-| 未调用工具即作答 | 连续两次拽回仍不调工具，判定为编数据，返回失败让 Java 降级为规则摘要 |
-| 无关问题 | agent/scope.py 关键词前置拦截，不调模型、不查数据，直接返回「只能回答检查相关问题」+ 示例 |
-| 越界提问 | 病因、危害、要不要治疗这类问题：摘要声明「属于医学判断」并置 `out_of_scope`，只给相关数据；前端用蓝色提示条区分 |
-| 医疗建议过滤 | 命中「建议/治疗/用药/剂量/确诊/患有…」的句子直接丢弃；摘要命中则整段换成范围说明 |
-| 免责声明 | 由 Java 拼接，模型无权生成 |
+### 会话和回答边界
 
-## 实测轨迹差异
+- Java 截取最近 8 条历史消息，每条最多 600 个字符。Web 会话按用户、记录范围在当前标签页隔离。新建会话可保留旧对话，删除会话不会清除服务端记忆或调用日志。
+- 程序限制工具调用轮数，拦截相同参数的重复调用。无关问题、超出能力范围的请求与服务故障采用不同的返回字段，分别查看 `offTopic`、`outOfScope` 和 `degraded`。
+- 记录中的比较符、缺失项和单位差异应回到原报告核对。请勿把模型输出当作诊断或治疗建议。
 
-```
-问「这次有哪些指标超出参考区间」 → get_record                     2 轮 3.3s
-问「我的血糖最近怎么样」         → find_indicator → get_record
-                                    → get_trend(id=6)            4 轮 6.3s
-问「看看甘油三酯」               → get_record（发现未检测，直接说明） 2 轮 2.1s
-```
+## 测试
 
-同一套代码，路径和轮数由模型自己决定——这是它和「一次 API 调用」的区别。
+在仓库根目录运行 `python -m unittest discover -s agent -p "test_*.py" -v`。真实模型回归与并发测试需要单独准备账号和测试数据，见[评测指南](../eval/README.md)。
