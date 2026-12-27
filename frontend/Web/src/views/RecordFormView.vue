@@ -157,7 +157,7 @@
 <script setup>
 import { ElButton, ElCard, ElCheckbox, ElCol, ElDatePicker, ElFormItem, ElIcon, ElInput, ElMessage, ElRadioButton, ElRadioGroup, ElRow, ElTooltip, ElUpload } from 'element-plus'
 import { MagicStick, Upload } from '@element-plus/icons-vue'
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { categoryApi } from '@/api/category'
 import { recordApi } from '@/api/record'
@@ -168,6 +168,7 @@ import IndicatorInput from '@/components/IndicatorInput.vue'
 import ExtractReviewDialog from '@/components/ExtractReviewDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { valuesForSave } from '@/utils/records'
+import { parseWithRetry } from '@/utils/parseRetry'
 import { now } from '@/utils/date'
 import { fileUrl } from '@/utils/file'
 
@@ -220,17 +221,28 @@ const activeIndicators = computed(() => {
 })
 
 const parsePage = ref('')
+const parseLifetime = new AbortController()
+onBeforeUnmount(() => parseLifetime.abort())
 async function handleParse() {
   if (!form.categoryId) return alert('请先选择检查类型')
   if (!fileList.value.length || saving.value || parsing.value) return
   parsing.value = true
   try {
+    const initialToken = localStorage.getItem('token')
     const data = { candidates: [], unmatched: [] }
     for (const [i, file] of fileList.value.entries()) {
-      parsePage.value = (i + 1) + '/' + fileList.value.length
-      const res = file.raw
-        ? await parseApi.reportImage(file.raw, form.categoryId, doubleRead.value)
-        : await parseApi.report(file.path, form.categoryId, doubleRead.value)
+      const position = (i + 1) + '/' + fileList.value.length
+      const res = await parseWithRetry(signal => {
+        if (localStorage.getItem('token') !== initialToken) {
+          throw new Error('登录状态已变更，请重新进入页面')
+        }
+        parsePage.value = position
+        return file.raw
+          ? parseApi.reportImage(file.raw, form.categoryId, doubleRead.value, signal)
+          : parseApi.report(file.path, form.categoryId, doubleRead.value, signal)
+      }, parseLifetime.signal, seconds => {
+        parsePage.value = position + '，' + seconds + ' 秒后重试'
+      })
       const page = res.data
       if (!page) throw new Error('未收到识别结果')
       if (data.examDate && page.examDate && data.examDate.slice(0, 10) !== page.examDate.slice(0, 10)) {
@@ -252,6 +264,7 @@ async function handleParse() {
     extractResult.value = data
     reviewVisible.value = true
   } catch (e) {
+    if (parseLifetime.signal.aborted) return
     ElMessage.error('第 ' + parsePage.value + ' 页识别失败 ' + e.message)
   } finally {
     parsing.value = false
