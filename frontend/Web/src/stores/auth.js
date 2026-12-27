@@ -48,6 +48,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('sp-chat:' + user.value?.id + ':') || key.startsWith('insight-chat-')) sessionStorage.removeItem(key)
+    }
     token.value = ''
     user.value = null
     localStorage.removeItem('token')

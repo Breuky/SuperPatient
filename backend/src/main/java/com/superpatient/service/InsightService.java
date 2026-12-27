@@ -77,6 +77,10 @@ public class InsightService {
     }
 
     public InsightVO explain(InsightRequest request) {
+        return explain(request, null);
+    }
+
+    public InsightVO explain(InsightRequest request, java.util.function.Consumer<String> progress) {
         // recordId 可选：详情页带着它（锁定这一次），侧栏助手不带（范围是全部记录）
         RecordDetailVO record = null;
         if (request.getRecordId() != null) {
@@ -99,6 +103,7 @@ public class InsightService {
 
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("stream", agentMode && progress != null);
             payload.put("recordId", request.getRecordId());
             payload.put("question", request.getQuestion());
             payload.put("javaBase", javaBase);
@@ -124,8 +129,20 @@ public class InsightService {
                     })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(payload)
-                    .retrieve()
-                    .body(Map.class);
+                    .exchange((httpRequest, httpResponse) -> {
+                        if (!httpResponse.getStatusCode().is2xxSuccessful()) return null;
+                        var reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                                httpResponse.getBody(), java.nio.charset.StandardCharsets.UTF_8));
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            if (line.isBlank()) continue;
+                            Map<String, Object> event = objectMapper.readValue(line, Map.class);
+                            if (event.get("progress") instanceof String text) {
+                                if (progress != null) progress.accept(text);
+                            } else return event;
+                        }
+                        return null;
+                    });
 
             if (response == null || !Boolean.TRUE.equals(response.get("ok"))) {
                 String error = response == null ? "无响应" : String.valueOf(response.get("error"));
@@ -287,6 +304,7 @@ public class InsightService {
     private InsightVO fallback(RecordDetailVO record, String reason) {
         InsightVO vo = new InsightVO();
         vo.setMode("rule");
+        if (record != null && record.getId() != null) vo.getSources().put(record.getId(), record.getExamDate());
         vo.setDegraded(true);
         vo.setDisclaimer(DISCLAIMER);
 
@@ -305,7 +323,9 @@ public class InsightService {
             InsightVO.Highlight h = new InsightVO.Highlight();
             h.setIndicator(v.getIndicatorName());
             String direction = v.getIsAbnormal() == 1 ? "高于" : "低于";
-            String bound = v.getIsAbnormal() == 1 ? "上限 " + v.getRefMax() : "下限 " + v.getRefMin();
+            var upper = v.getRefMax() != null ? v.getRefMax() : v.getNormalMax();
+            var lower = v.getRefMin() != null ? v.getRefMin() : v.getNormalMin();
+            String bound = v.getIsAbnormal() == 1 ? "上限 " + upper : "下限 " + lower;
             h.setText(v.getValueDecimal() + " " + (v.getUnit() == null ? "" : v.getUnit())
                     + "，" + direction + "参考区间" + bound);
             h.setBasis("本次报告");
@@ -313,7 +333,7 @@ public class InsightService {
         }
         vo.setHighlights(highlights);
         vo.setSummary(highlights.isEmpty()
-                ? "本次 " + record.getValues().size() + " 项指标均在参考区间内"
+                ? "本次 " + record.getValues().size() + " 项指标未标记偏高或偏低，请核对文本及限定结果"
                 : "本次共 " + record.getValues().size() + " 项，其中 " + highlights.size() + " 项超出参考区间");
         if (reason != null && !reason.isBlank()) {
             vo.getWarnings().add("已降级为规则摘要：" + reason);
@@ -326,6 +346,16 @@ public class InsightService {
         InsightVO vo = new InsightVO();
         vo.setMode(String.valueOf(response.getOrDefault("mode", "simple")));
         vo.setSummary(String.valueOf(response.getOrDefault("summary", "")));
+        if (response.get("sources") instanceof Map<?, ?> sources) {
+            sources.forEach((id, date) -> {
+                try {
+                    long key = Long.parseLong(String.valueOf(id));
+                    if (key > 0) vo.getSources().put(key, java.time.LocalDate.parse(String.valueOf(date)).toString());
+                } catch (IllegalArgumentException | java.time.DateTimeException ignored) {
+                    // 无效的引用不展示。
+                }
+            });
+        }
         vo.setDisclaimer(DISCLAIMER);
         vo.setDegraded(Boolean.TRUE.equals(response.get("degraded")));
         vo.setOutOfScope(Boolean.TRUE.equals(response.get("out_of_scope")));

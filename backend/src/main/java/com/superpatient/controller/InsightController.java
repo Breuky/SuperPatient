@@ -37,6 +37,33 @@ public class InsightController {
         return Result.success(vo);
     }
 
+    @RateLimit(scope = "insight-daily", limit = 100, window = 1, unit = java.util.concurrent.TimeUnit.DAYS, failOpen = false)
+    @RateLimit(scope = "insight-burst", limit = 10, window = 1, unit = java.util.concurrent.TimeUnit.MINUTES, failOpen = false)
+    @PostMapping(value = "/report/stream", produces = "text/event-stream")
+    public void stream(@RequestBody InsightRequest request, jakarta.servlet.http.HttpServletResponse response)
+            throws java.io.IOException {
+        response.setContentType("text/event-stream;charset=UTF-8");
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("X-Accel-Buffering", "no");
+        var writer = response.getWriter();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        java.util.function.BiConsumer<String, Object> send = (event, data) -> {
+            try {
+                writer.write("event: " + event + "\ndata: " + json.writeValueAsString(data) + "\n\n");
+                writer.flush();
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+        try {
+            send.accept("progress", "正在核对检查范围");
+            var result = insightService.explain(request, text -> send.accept("progress", text));
+            send.accept("result", result);
+        } catch (RuntimeException e) {
+            send.accept("error", "解读暂时不可用，请稍后重试");
+        }
+    }
+
     @Operation(summary = "按题型统计", description = "哪类问题最多、最贵、最容易降级")
     @GetMapping("/stats")
     public Result stats() {

@@ -52,8 +52,21 @@
       </div>
     </el-card>
 
+    <el-dialog v-model="comparisonOpen" title="检查记录对比" width="min(840px, 94vw)">
+      <p>{{ comparisonTitle }}</p>
+      <el-table :data="comparison" stripe>
+        <el-table-column prop="name" label="指标" min-width="130" fixed />
+        <el-table-column prop="before" label="较早一次" min-width="130" />
+        <el-table-column prop="after" label="较晚一次" min-width="130" />
+        <el-table-column prop="label" label="变化量" min-width="104" />
+      </el-table>
+    </el-dialog>
     <el-card>
       <div class="filter-bar">
+        <el-button type="primary" plain :disabled="selected.length !== 2" :loading="comparing" @click="compare">
+          对比记录（{{ selected.length }}/2）
+        </el-button>
+        <el-button v-if="selected.length" text @click="selected = []">清空选择</el-button>
         <el-select v-model="categoryId" clearable placeholder="全部分类" @change="fetchRecords" class="filter-item">
           <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
@@ -75,6 +88,14 @@
         stripe
         @row-click="goRecord"
       >
+        <el-table-column width="56" fixed>
+          <template #default="{ row }">
+            <span @click.stop>
+              <el-checkbox v-model="selected" :value="row.id" :aria-label="'选择记录 ' + row.id"
+                :disabled="selected.length === 2 && !selected.includes(row.id)" />
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column label="日期" width="196">
           <template #default="{ row }">
             <span class="num nowrap">{{ fmtDate(row.examDate) }}</span>
@@ -118,7 +139,7 @@
 </template>
 
 <script setup>
-import { ElButton, ElCard, ElCol, ElDatePicker, ElMessage, ElOption, ElPagination, ElRow, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
+import { ElButton, ElCard, ElCheckbox, ElCol, ElDatePicker, ElDialog, ElMessage, ElOption, ElPagination, ElRow, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { recordApi } from '@/api/record'
@@ -129,6 +150,24 @@ import { followUpApi } from '@/api/followUp'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
+
+import { compareRecords } from '@/utils/records'
+const selected = ref([])
+const comparing = ref(false)
+const comparisonOpen = ref(false)
+const comparison = ref([])
+const comparisonTitle = ref('')
+async function compare() {
+  comparing.value = true
+  try {
+    const pair = await Promise.all(selected.value.map(id => recordApi.detail(id)))
+    const [a, b] = pair.map(r => r.data).sort((a, b) => a.examDate.localeCompare(b.examDate) || a.id - b.id)
+    comparisonTitle.value = [a, b].map(r => fmtDate(r.examDate) + ' · ' + r.categoryName).join(' → ')
+    comparison.value = compareRecords(a, b)
+    comparisonOpen.value = true
+  } catch (e) { ElMessage.error(e.message) }
+  finally { comparing.value = false }
+}
 
 const router = useRouter()
 const records = ref([])

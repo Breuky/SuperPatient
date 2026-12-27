@@ -35,7 +35,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # noqa: A003
         sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
 
+    def _event(self, payload):
+        self.wfile.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        self.wfile.flush()
+
     def _json(self, status, payload):
+        if getattr(self, "streaming", False):
+            return self._event(payload)
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -96,10 +102,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not token:
                     return self._json(200, {"ok": False, "error": "缺少用户凭证"})
                 java_base = body.get("javaBase") or DEFAULT_JAVA_BASE
+                self.streaming = body.get("stream") is True
+                if self.streaming:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.end_headers()
                 result = run_agent(
                     api_key, java_base, token,
                     body.get("recordId"), body.get("question"), model,
-                    body.get("history") or [], llm_base)
+                    body.get("history") or [], llm_base,
+                    progress=(lambda text: self._event({"progress": text})) if self.streaming else None)
             elif self.path == "/agent/summarize":
                 result = run_simple(api_key, body.get("evidence") or {}, model, llm_base)
             elif self.path == "/agent/followup-note":
@@ -112,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": False, "error": "内部错误: %s" % e})
 
         # agent 模式一次工具都没调，说明在编数据 —— 交给 Java 降级，不能返回幻觉
+        if result.get("trace") and not any(t.get("ok") for t in result["trace"]):
+            return self._json(200, {"ok": False, "error": "暂时无法读取检查数据"})
         if result.get("mode") == "agent" and result.get("no_tool_used"):
             return self._json(200, {"ok": False, "error": "模型未调用任何工具，已拒绝作答"})
 

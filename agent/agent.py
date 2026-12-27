@@ -71,6 +71,7 @@ def _fast_answer(kind, box):
         "suggestions": [],
         "turns": 1,
         "elapsed_ms": 0,
+        "sources": dict(box.sources) if isinstance(box.sources, dict) else {},
         "trace": box.trace,
         "forced_finish": False,
         "no_tool_used": False,
@@ -170,8 +171,9 @@ def run_simple(api_key, evidence, model=None, llm_base=None):
 
 
 def run_agent(api_key, java_base, token, record_id, question, model=None, history=None,
-              llm_base=None):
+              llm_base=None, progress=None):
     """工具循环：模型自己决定调用哪些工具、调几次"""
+    progress = progress or (lambda message: None)
     capability = classify(question)
 
     # 与检查数据无关的问题：不调模型、不查数据，直接说清楚能答什么
@@ -216,9 +218,10 @@ def run_agent(api_key, java_base, token, record_id, question, model=None, histor
         kind = fast_fact(question)
         if kind:
             try:
+                progress("正在读取检查记录")
                 return _fast_answer(kind, ToolBox(java_base, token))
-            except Exception as e:      # noqa: BLE001
-                log.warning("快路径失败，回落模型: %s", e)
+            except (TypeError, ValueError, AttributeError) as e:
+                raise LlmError("无法读取检查记录") from e
 
     box = ToolBox(java_base, token)
 
@@ -266,6 +269,7 @@ def run_agent(api_key, java_base, token, record_id, question, model=None, histor
     while turns < MAX_TURNS and (time.time() - started) < DEADLINE_SECONDS:
         # 首轮还没取到任何数据时强制调用工具：不依赖模型"愿不愿意查"，
         # 也就不需要在提示词里写「哪类问题用哪个工具」
+        progress("正在整理查询结果" if box.trace else "正在分析问题")
         choice = "required" if (require_tools and not box.trace
                                and (model or "") not in _REQUIRED_UNSUPPORTED) else "auto"
         try:
@@ -296,6 +300,7 @@ def run_agent(api_key, java_base, token, record_id, question, model=None, histor
                 "capability": capability,
                 "turns": turns + 1,
                 "elapsed_ms": int((time.time() - started) * 1000),
+                "sources": dict(box.sources),
                 "trace": box.trace,
                 "forced_finish": forced,
                 "no_tool_used": require_tools and not box.trace,
@@ -341,6 +346,9 @@ def run_agent(api_key, java_base, token, record_id, question, model=None, histor
                 continue
             seen.add(signature)
 
+            progress({"get_record": "正在读取报告", "get_trend": "正在查询趋势",
+                      "list_records": "正在查询记录", "search_knowledge": "正在检索知识库",
+                      "overview": "正在汇总检查数据"}.get(name, "正在查询相关信息"))
             content = box.call(name, args)
             messages.append({
                 "role": "tool",
@@ -396,6 +404,7 @@ def run_agent(api_key, java_base, token, record_id, question, model=None, histor
                 "knowledge": knowledge_payload,
         "turns": turns,
         "elapsed_ms": int((time.time() - started) * 1000),
+        "sources": dict(box.sources) if isinstance(box.sources, dict) else {},
         "trace": box.trace,
         "forced_finish": forced,
         "usage": usage,
