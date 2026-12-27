@@ -37,6 +37,7 @@ import static org.mockito.Mockito.when;
 class RecordServiceTest {
     @Mock private org.springframework.context.ApplicationEventPublisher events;
 
+    @Mock private com.superpatient.mapper.UploadFileMapper uploads;
     @Mock private RecordMapper recordMapper;
     @Mock private ValueMapper valueMapper;
     @Mock private UserMapper userMapper;
@@ -195,6 +196,21 @@ class RecordServiceTest {
         mixed.setCategoryId(2);
         assertThrows(BusinessException.class, () -> recordService.create(mixed));
         assertThrows(BusinessException.class, () -> recordService.create(request(item(1, "1"), item(1, "2"))));
+    }
+
+    @Test
+    void validatesEveryReportImageAndPreservesOrder() {
+        var request = request();
+        var owned = new com.superpatient.entity.UploadFile();
+        owned.setUserId(1L);
+        when(uploads.findById(1L)).thenReturn(owned);
+        request.setImageUrls(List.of("/api/files/1", "/api/files/2"));
+        assertThrows(BusinessException.class, () -> recordService.create(request));
+        when(uploads.findById(2L)).thenReturn(owned);
+        recordService.create(request);
+        var saved = ArgumentCaptor.forClass(com.superpatient.entity.ExamRecord.class);
+        verify(recordMapper).insert(saved.capture());
+        assertEquals("/api/files/1,/api/files/2", saved.getValue().getImageUrl());
     }
 
     private List<ExamValue> capturedValues() {

@@ -28,6 +28,7 @@ import java.util.Objects;
 public class RecordService {
 
     private final org.springframework.context.ApplicationEventPublisher events;
+    private final com.superpatient.mapper.UploadFileMapper uploads;
     private final RecordMapper recordMapper;
     private final ValueMapper valueMapper;
     private final UserMapper userMapper;
@@ -52,7 +53,11 @@ public class RecordService {
         vo.setHospital(record.getHospital());
         vo.setDoctor(record.getDoctor());
         vo.setNotes(record.getNotes());
-        vo.setImageUrl(record.getImageUrl());
+        String stored = record.getImageUrl();
+        var images = stored == null || stored.isBlank() ? List.<String>of()
+                : stored.startsWith("/api/files/") ? List.of(stored.split(",")) : List.of(stored);
+        vo.setImageUrls(images);
+        vo.setImageUrl(images.isEmpty() ? null : images.getFirst());
 
         ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
                 userMapper.findById(record.getUserId()), toLocalDate(record.getExamDate()));
@@ -122,7 +127,7 @@ public class RecordService {
         record.setHospital(request.getHospital());
         record.setDoctor(request.getDoctor());
         record.setNotes(request.getNotes());
-        record.setImageUrl(request.getImageUrl());
+        record.setImageUrl(encodeImages(request.getImageUrls(), request.getImageUrl(), userId));
         recordMapper.insert(record);
 
         ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
@@ -173,7 +178,9 @@ public class RecordService {
         record.setHospital(request.getHospital());
         record.setDoctor(request.getDoctor());
         record.setNotes(request.getNotes());
-        record.setImageUrl(request.getImageUrl());
+        if (request.getImageUrls() != null || request.getImageUrl() != null) {
+            record.setImageUrl(encodeImages(request.getImageUrls(), request.getImageUrl(), existing.getUserId()));
+        }
         recordMapper.update(record);
         var affected = existingIndicators(id);
 
@@ -207,6 +214,21 @@ public class RecordService {
     private java.util.Set<Integer> existingIndicators(Long recordId) {
         return valueMapper.findByRecordId(recordId).stream().map(ExamValue::getIndicatorId)
                 .collect(java.util.stream.Collectors.toSet());
+    }
+
+    // 存量字段仅容纳站内文件路径，逗号不会出现在路径中。保留旧版单图读写接口。
+    private String encodeImages(List<String> urls, String single, Long userId) {
+        if (urls == null && single == null) return null;
+        var paths = urls == null ? List.of(single) : urls;
+        if (paths.size() > 6) throw new BusinessException("每次检查最多保留 6 张照片");
+        for (String path : paths) {
+            if (path == null || !path.matches("/api/files/[1-9][0-9]{0,17}")) {
+                throw new BusinessException("报告图片地址无效");
+            }
+            var file = uploads.findById(Long.parseLong(path.substring("/api/files/".length())));
+            if (file == null || !userId.equals(file.getUserId())) throw new BusinessException("报告图片不可用");
+        }
+        return String.join(",", paths);
     }
 
     private void notifyChanges(Long userId, java.util.Set<Integer> ids) {
@@ -269,6 +291,10 @@ public class RecordService {
             }
             if ((item.getValueDecimal() == null) == (item.getValueText() == null || item.getValueText().isBlank())) {
                 throw new BusinessException("每个指标需要填写一个数值或文本结果");
+            }
+            if (item.getValueDecimal() != null && item.getRawUnit() != null
+                    && com.superpatient.extract.UnitNormalizer.normalize(item.getRawUnit(), ind.getUnit()).factor() == null) {
+                throw new BusinessException("单位不匹配，请按指标单位核对后录入");
             }
             ExamValue v = new ExamValue();
             v.setRecordId(recordId);

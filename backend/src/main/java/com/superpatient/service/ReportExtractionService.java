@@ -329,6 +329,15 @@ public class ReportExtractionService {
             }
         } else {
             UnitNormalizer.Result unit = UnitNormalizer.normalize(unitText, indicator.getUnit());
+            if (unit.factor() == null) {
+                // 不可换算的原始数值不能当作目标单位写入趋势。
+                c.setValueText(rawValue);
+                c.setUnit(unitText);
+                c.setWarning(unit.warning());
+                c.setRefText(text(item, "refText"));
+                c.setIsAbnormal(0);
+                return c;
+            }
             if (unit.converted()) {
                 // 仅报告区间与原值同单位，规则与默认区间已经是目标单位
                 value = value.multiply(unit.factor());

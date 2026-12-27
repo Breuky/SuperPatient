@@ -19,7 +19,7 @@
 
       <!-- Basic info -->
       <el-row :gutter="16">
-        <el-col :span="8">
+        <el-col :xs="24" :sm="8">
           <el-form-item label="检查日期" required>
             <el-date-picker
               v-model="form.examDate"
@@ -33,12 +33,12 @@
             />
           </el-form-item>
         </el-col>
-        <el-col :span="8">
+        <el-col :xs="24" :sm="8">
           <el-form-item label="检查医院">
             <el-input v-model="form.hospital" placeholder="如：市第一人民医院" />
           </el-form-item>
         </el-col>
-        <el-col :span="8">
+        <el-col :xs="24" :sm="8">
           <el-form-item label="主治医生">
             <el-input v-model="form.doctor" placeholder="医生姓名" />
           </el-form-item>
@@ -90,7 +90,7 @@
     </el-card>
 
     <!-- Upload -->
-    <el-card v-loading="uploading" element-loading-text="上传中..." style="margin-top:16px">
+    <el-card v-loading="saving" element-loading-text="上传中..." style="margin-top:16px">
       <template #header>
         <div style="display:flex;align-items:center;justify-content:space-between">
           <span>报告照片 (可选)</span>
@@ -102,25 +102,25 @@
               <el-checkbox v-model="doubleRead" size="small" :disabled="parsing">精读</el-checkbox>
             </el-tooltip>
             <el-button
-              v-if="uploadedUrl || selectedFile"
+              v-if="fileList.length"
               type="primary"
               plain
               size="small"
               :loading="parsing"
-              :disabled="uploading"
+              :disabled="saving"
               @click="handleParse"
             >
               <el-icon><MagicStick /></el-icon>
-              {{ parsing ? '识别中...' : 'AI 识别化验单' }}
+              {{ parsing ? '识别中 ' + parsePage : 'AI 识别化验单' }}
             </el-button>
           </div>
         </div>
       </template>
       <el-upload
         :auto-upload="false"
-        :limit="1"
-        :on-change="onFileChange"
-        :file-list="fileList"
+        multiple :limit="6" :disabled="parsing || saving"
+        :on-exceed="() => ElMessage.warning('最多选择 6 张报告照片')"
+        v-model:file-list="fileList"
         list-type="picture"
         accept="image/jpeg,image/png"
       >
@@ -129,9 +129,9 @@
         </el-button>
         <template #tip>
           <div class="el-upload__tip">
-            支持 jpg/png 格式
+            同一次检查可选 1–6 张 JPG/PNG，按顺序识别并统一校对。
             <el-checkbox v-model="keepImage" size="small" class="keep-image">
-              保留报告照片（勾选后保存时一并存入；不勾选则识别后即丢弃）
+              保留新增照片（仅在保存时上传）
             </el-checkbox>
           </div>
         </template>
@@ -139,7 +139,7 @@
     </el-card>
 
     <div style="margin-top:16px;display:flex;gap:12px">
-      <el-button type="success" size="large" :loading="saving" :disabled="uploading || parsing || loading" @click="handleSave">保存</el-button>
+      <el-button type="success" size="large" :loading="saving" :disabled="parsing || loading" @click="handleSave">保存</el-button>
       <el-button size="large" @click="$router.back()">取消</el-button>
     </div>
 
@@ -171,6 +171,9 @@ import { valuesForSave } from '@/utils/records'
 import { now } from '@/utils/date'
 import { fileUrl } from '@/utils/file'
 
+function disableFutureDate(date) {
+  return date.getTime() > Date.now()
+}
 const route = useRoute()
 const router = useRouter()
 const isEdit = computed(() => route.name === 'RecordEdit')
@@ -196,13 +199,10 @@ function changeCategory(id) {
   form.categoryId = id
 }
 let originalDay = ''
-const uploadedUrl = ref('')
-const selectedFile = ref(null)
 /** 默认不保留原图：识别完即丢弃，只有勾选才写盘 */
 const keepImage = ref(false)
 const fileList = ref([])
 const parsing = ref(false)
-const uploading = ref(false)
 /** 精读：识别两次并仲裁不一致的行，慢一倍但数值更稳 */
 const doubleRead = ref(false)
 const focusIds = ref(new Set())
@@ -219,38 +219,29 @@ const activeIndicators = computed(() => {
   return cat?.indicators || []
 })
 
-function onFileChange(file) {
-  // 选图时不立马上传：默认只用于本次识别，识别完即丢弃
-  selectedFile.value = file?.raw || null
-  uploadedUrl.value = ''
-  fileList.value = file ? [file] : []
-  if (file) ElMessage.success('已选择图片，点右上角「AI 识别化验单」')
-}
-
+const parsePage = ref('')
 async function handleParse() {
   if (!form.categoryId) return alert('请先选择检查类型')
-  if (!uploadedUrl.value && !selectedFile.value) return alert('请先选择报告照片')
-
+  if (!fileList.value.length || saving.value || parsing.value) return
   parsing.value = true
   try {
-    let res
-    if (!keepImage.value && selectedFile.value) {
-      // 不保留原图：直接把字节发给服务端，用完即弃
-      res = await parseApi.reportImage(selectedFile.value, form.categoryId, doubleRead.value)
-      uploadedUrl.value = ''
-    } else {
-      if (selectedFile.value && !uploadedUrl.value) {
-        uploading.value = true
-        try {
-          const up = await fileApi.upload(selectedFile.value)
-          uploadedUrl.value = up.data.url
-        } finally {
-          uploading.value = false
-        }
+    const data = { candidates: [], unmatched: [] }
+    for (const [i, file] of fileList.value.entries()) {
+      parsePage.value = (i + 1) + '/' + fileList.value.length
+      const res = file.raw
+        ? await parseApi.reportImage(file.raw, form.categoryId, doubleRead.value)
+        : await parseApi.report(file.path, form.categoryId, doubleRead.value)
+      const page = res.data
+      if (!page) throw new Error('未收到识别结果')
+      if (data.examDate && page.examDate && data.examDate.slice(0, 10) !== page.examDate.slice(0, 10)) {
+        throw new Error('照片的检查日期不一致，请分开录入')
       }
-      res = await parseApi.report(uploadedUrl.value, form.categoryId, doubleRead.value)
+      data.examDate ||= page.examDate
+      data.hospital ||= page.hospital
+      for (const type of ['candidates', 'unmatched']) {
+        for (const item of page[type] || []) data[type].push({ ...item, page: i + 1 })
+      }
     }
-    const data = res.data || {}
     const n = data.candidates?.length || 0
     const m = data.unmatched?.length || 0
     if (!n && !m) {
@@ -261,7 +252,7 @@ async function handleParse() {
     extractResult.value = data
     reviewVisible.value = true
   } catch (e) {
-    ElMessage.error('识别失败: ' + e.message)
+    ElMessage.error('第 ' + parsePage.value + ' 页识别失败 ' + e.message)
   } finally {
     parsing.value = false
   }
@@ -324,29 +315,21 @@ function toDateTime(date) {
 }
 
 async function handleSave() {
-  if (saving.value || uploading.value || parsing.value || loading.value) return
+  if (saving.value || parsing.value || loading.value) return
   if (!form.categoryId) return alert('请选择检查类型')
   if (!form.examDate) return alert('请选择检查日期')
   saving.value = true
   try {
-    // 勾了「保留」但还没上传（用户没点 AI 识别）：保存时补一次上传，否则图片会丢
-    if (keepImage.value && selectedFile.value && !uploadedUrl.value) {
-      uploading.value = true
-      try {
-        const up = await fileApi.upload(selectedFile.value)
-        uploadedUrl.value = up.data.url
-      } finally {
-        uploading.value = false
-      }
+    const imageUrls = []
+    for (const file of fileList.value) {
+      if (file.raw && !keepImage.value) continue
+      if (!file.path) file.path = (await fileApi.upload(file.raw)).data.url
+      imageUrls.push(file.path)
     }
-
     const changedDay = isEdit.value && originalDay !== form.examDate.slice(0, 10)
     const data = {
       ...form,
-      // 勾了保留才带上图片；没勾但也没换图（编辑旧记录）时保留原值
-      imageUrl: keepImage.value
-        ? (uploadedUrl.value || null)
-        : (selectedFile.value ? null : (uploadedUrl.value || null)),
+      imageUrls,
       values: valuesForSave(valueMap, changedDay)
     }
 
@@ -375,10 +358,9 @@ onMounted(async () => {
       form.hospital = r.hospital || ''
       form.doctor = r.doctor || ''
       form.notes = r.notes || ''
-      if (r.imageUrl) {
-        uploadedUrl.value = r.imageUrl
-        fileList.value = [{ name: '报告照片', url: fileUrl(r.imageUrl) }]
-      }
+      fileList.value = (r.imageUrls || (r.imageUrl ? [r.imageUrl] : [])).map((path, i) => ({
+        name: '报告照片 ' + (i + 1), url: fileUrl(path), path
+      }))
       if (r.values) {
         for (const v of r.values) {
           valueMap[v.indicatorId] = {

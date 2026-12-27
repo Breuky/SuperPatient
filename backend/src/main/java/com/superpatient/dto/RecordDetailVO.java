@@ -14,5 +14,6 @@ public class RecordDetailVO {
     private String doctor;
     private String notes;
     private String imageUrl;
+    private List<String> imageUrls;
     private List<ValueVO> values;
 }

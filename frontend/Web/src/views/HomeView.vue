@@ -27,6 +27,24 @@
       </el-col>
     </el-row>
 
+    <el-card v-if="recentPair.length === 2 || favorites.length" class="recent-card">
+      <div v-if="recentPair.length === 2" class="recent-head">
+        <strong>{{ latest?.categoryName }} · 近两次变化</strong>
+        <el-button text type="primary" @click="compare(recentPair)">查看完整对比</el-button>
+      </div>
+      <div class="changes" v-if="changes.length">
+        <div v-for="r in changes" :key="r.id">
+          <span>{{ r.name }}</span><strong>{{ r.before }} → {{ r.after }}</strong>
+          <small>变化量 {{ r.label }}</small>
+        </div>
+      </div>
+      <p v-else-if="recentPair.length === 2" class="ok">没有可直接比较的数值变化</p>
+      <div v-if="favorites.length" class="favorites">
+        <span>我的关注</span>
+        <router-link v-for="i in favorites" :key="i.id" :to="{ path: '/trends', query: { indicator: i.id } }">{{ i.name }}</router-link>
+      </div>
+    </el-card>
+
     <el-card v-if="followUps.length" class="fu-card">
       <template #header>
         <div class="fu-header">
@@ -63,20 +81,20 @@
     </el-dialog>
     <el-card>
       <div class="filter-bar">
-        <el-button type="primary" plain :disabled="selected.length !== 2" :loading="comparing" @click="compare">
+        <el-button type="primary" plain :disabled="selected.length !== 2" :loading="comparing" @click="compare(selected)">
           对比记录（{{ selected.length }}/2）
         </el-button>
         <el-button v-if="selected.length" text @click="selected = []">清空选择</el-button>
-        <el-select v-model="categoryId" clearable placeholder="全部分类" @change="fetchRecords" class="filter-item">
+        <el-select v-model="categoryId" clearable placeholder="全部分类" @change="filterChanged" class="filter-item">
           <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
         <el-date-picker
           v-model="startDate" type="date" value-format="YYYY-MM-DD"
-          placeholder="开始日期" @change="fetchRecords" class="filter-item"
+          placeholder="开始日期" @change="filterChanged" class="filter-item"
         />
         <el-date-picker
           v-model="endDate" type="date" value-format="YYYY-MM-DD"
-          placeholder="结束日期" @change="fetchRecords" class="filter-item"
+          placeholder="结束日期" @change="filterChanged" class="filter-item"
         />
         <el-button text @click="resetFilter" v-if="hasFilter">清空筛选</el-button>
       </div>
@@ -111,7 +129,7 @@
         <el-table-column label="异常" width="110">
           <template #default="{ row }">
             <el-tag v-if="row.abnormalCount" type="danger" size="small">{{ row.abnormalCount }} 项</el-tag>
-            <span v-else class="ok">正常</span>
+            <span v-else class="ok">未标记异常</span>
           </template>
         </el-table-column>
       </el-table>
@@ -157,10 +175,10 @@ const comparing = ref(false)
 const comparisonOpen = ref(false)
 const comparison = ref([])
 const comparisonTitle = ref('')
-async function compare() {
+async function compare(ids) {
   comparing.value = true
   try {
-    const pair = await Promise.all(selected.value.map(id => recordApi.detail(id)))
+    const pair = await Promise.all(ids.map(id => recordApi.detail(id)))
     const [a, b] = pair.map(r => r.data).sort((a, b) => a.examDate.localeCompare(b.examDate) || a.id - b.id)
     comparisonTitle.value = [a, b].map(r => fmtDate(r.examDate) + ' · ' + r.categoryName).join(' → ')
     comparison.value = compareRecords(a, b)
@@ -184,7 +202,28 @@ const focusCount = ref('-')
 const followUps = ref([])
 
 const hasFilter = computed(() => !!(categoryId.value || startDate.value || endDate.value))
-const latest = computed(() => records.value[0] || null)
+const latest = ref(null)
+const favorites = ref([])
+const recentPair = ref([])
+const changes = ref([])
+let generation = 0
+async function recentChanges(rows, version) {
+  changes.value = []
+  recentPair.value = []
+  if (!rows.length) return
+  const pair = rows.filter(r => r.categoryId === rows[0].categoryId).slice(0, 2)
+  if (pair.length < 2) return
+  try {
+    const [b, a] = await Promise.all(pair.map(r => recordApi.detail(r.id)))
+    if (version !== generation) return
+    changes.value = compareRecords(a.data, b.data).filter(r => r.delta != null && r.delta !== 0).slice(0, 4)
+    recentPair.value = pair.map(r => r.id)
+  } catch { /* 记录列表仍可单独使用 */ }
+}
+function filterChanged() {
+  page.value = 1
+  fetchRecords()
+}
 const latestAbnormal = computed(() => latest.value?.abnormalCount ?? 0)
 const subtitle = computed(() => {
   if (!latest.value) return '还没有记录'
@@ -192,6 +231,7 @@ const subtitle = computed(() => {
 })
 
 async function fetchRecords() {
+  const version = ++generation
   loading.value = true
   try {
     const res = await recordApi.list({
@@ -201,6 +241,11 @@ async function fetchRecords() {
       page: page.value,
       pageSize: pageSize.value
     })
+    if (version !== generation) return
+    if (page.value === 1) {
+      latest.value = res.data.rows[0] || null
+      recentChanges(res.data.rows, version)
+    }
     records.value = res.data.rows
     total.value = res.data.total
   } catch (e) { console.error(e) }
@@ -228,7 +273,11 @@ async function loadSummary() {
       trendApi.getTrendable(), focusApi.list(), followUpApi.list()
     ])
     if (t.status === 'fulfilled') indicatorCount.value = t.value.data.length
-    if (f.status === 'fulfilled') focusCount.value = f.value.data.length
+    if (f.status === 'fulfilled') {
+      focusCount.value = f.value.data.length
+      const available = new Set((t.value?.data || []).map(i => i.indicatorId))
+      favorites.value = f.value.data.filter(i => available.has(i.id))
+    }
     if (fu.status === 'fulfilled') followUps.value = fu.value.data || []
     else ElMessage.warning('随访提醒暂时无法加载')
   } catch (e) { console.error(e) }
@@ -253,6 +302,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.recent-head, .favorites { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.favorites { justify-content: flex-start; font-size: 13px; }
+.favorites a { color: var(--green-dark); background: var(--green-light); padding: 5px 10px; border-radius: 8px; }
+.changes { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; margin: 10px 0; }
+.changes > div { display: grid; gap: 4px; padding: 12px; background: var(--bg-subtle); border-radius: 10px; font-size: 13px; }
+.changes small { color: var(--text-hint); }
 .stats { margin-bottom: 4px; }
 .stats :deep(.el-col) { margin-bottom: 16px; }
 

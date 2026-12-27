@@ -34,6 +34,17 @@ class InsightServiceFallbackTest {
     }
 
     @Test
+    void streamIncludesProgressAndCompleteFallback() throws Exception {
+        when(recordService.detail(any())).thenReturn(record());
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        new com.superpatient.controller.InsightController(service).stream(request(), response);
+        var body = response.getContentAsString();
+        assertTrue(body.startsWith("event: progress"));
+        assertTrue(body.contains("event: result"));
+        assertTrue(body.contains("\"mode\":\"rule\""));
+    }
+
+    @Test
     void fallsBackToRuleSummaryWhenAgentDisabled() {
         when(recordService.detail(any())).thenReturn(record());
 

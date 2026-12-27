@@ -84,6 +84,8 @@ import TrendChart from '@/components/TrendChart.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
+import { useRoute } from 'vue-router'
+const route = useRoute()
 const trendable = ref([])
 const trendData = ref(null)
 const selectedId = ref(null)
@@ -151,7 +153,7 @@ onMounted(async () => {
     const res = await trendApi.getTrendable()
     trendable.value = res.data
     if (res.data.length) {
-      selectedId.value = res.data[0].indicatorId
+      selectedId.value = res.data.find(i => String(i.indicatorId) === route.query.indicator)?.indicatorId ?? res.data[0].indicatorId
       await loadTrend()
     }
   } catch (e) { console.error(e) }

@@ -4,7 +4,12 @@
       title="检查详情"
       :subtitle="record ? fmtDate(record.examDate) + ' · ' + (record.categoryName || '') : ''"
       back back-text="返回记录列表" back-to="/records"
-    />
+    >
+      <template #actions v-if="record">
+        <el-button @click="downloadWorkbook">导出 Excel</el-button>
+        <el-button @click="printReport">打印 / 存为 PDF</el-button>
+      </template>
+    </PageHeader>
 
     <el-card v-loading="loading">
       <template v-if="record">
@@ -18,7 +23,14 @@
 
         <AgentChat v-if="record" :record-id="record.id" title="这次检查 · 追问" style="margin-bottom:16px" />
 
-        <el-card style="margin-bottom:16px">
+        <table class="print-report">
+          <thead><tr><th>指标</th><th>结果</th><th>单位</th><th>参考区间</th><th>来源</th></tr></thead>
+          <tbody><tr v-for="v in record.values" :key="v.indicatorId">
+            <td>{{ v.indicatorName }}</td><td>{{ v.valueText ?? v.valueDecimal }}</td><td>{{ v.unit }}</td>
+            <td>{{ v.normalMin ?? '—' }} ~ {{ v.normalMax ?? '—' }}</td><td>{{ sourceText(v.refSource) }}</td>
+          </tr></tbody>
+        </table>
+        <el-card class="screen-only" style="margin-bottom:16px">
           <template #header>
             <span>检查结果</span>
           </template>
@@ -87,18 +99,18 @@
           </el-table>
         </el-card>
 
-        <div v-if="record.imageUrl" style="margin-bottom:16px">
+        <div class="screen-only" v-if="record.imageUrl" style="margin-bottom:16px">
           <el-card header="报告照片">
             <el-image
-              :src="fileUrl(record.imageUrl)"
-              :preview-src-list="[fileUrl(record.imageUrl)]"
+              v-for="(url, i) in photos" :key="url" :src="url"
+              :initial-index="i" :preview-src-list="photos"
               fit="cover"
               style="max-height:400px"
             />
           </el-card>
         </div>
 
-        <div style="display:flex;gap:12px">
+        <div class="screen-only" style="display:flex;gap:12px">
           <el-button type="success" @click="goEdit">编辑记录</el-button>
           <el-button type="danger" @click="handleDelete">删除此记录</el-button>
         </div>
@@ -110,7 +122,7 @@
 <script setup>
 import { ElButton, ElCard, ElDescriptions, ElDescriptionsItem, ElImage, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElTag, ElTooltip } from 'element-plus'
 import { fileUrl } from '@/utils/file'
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { recordApi } from '@/api/record'
 import AgentChat from '@/components/AgentChat.vue'
@@ -120,6 +132,7 @@ const route = useRoute()
 const router = useRouter()
 
 const record = ref(null)
+const photos = computed(() => (record.value?.imageUrls || [record.value?.imageUrl]).filter(Boolean).map(fileUrl))
 const loading = ref(true)
 
 function fmtDate(d) { return d ? d.replace('T', ' ') : '' }
@@ -151,6 +164,23 @@ function sourceTagType(source) {
   if (source && source.indexOf('WS/T') === 0) return 'success'
   if (source && source !== 'default') return 'warning'
   return 'info'
+}
+
+function printReport() { window.print() }
+async function downloadWorkbook() {
+  try {
+    const response = await fetch('/api/records/' + record.value.id + '/workbook', {
+      headers: { token: localStorage.getItem('token') || '' }
+    })
+    if (!response.ok || !response.headers.get('content-type')?.includes('spreadsheetml')) {
+      throw new Error('无法导出，请检查登录状态')
+    }
+    const link = document.createElement('a')
+    link.download = '检查记录-' + record.value.examDate.slice(0, 10) + '.xlsx'
+    link.href = URL.createObjectURL(await response.blob())
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+  } catch (e) { ElMessage.error(e.message) }
 }
 
 function goEdit() { router.push(`/records/${route.params.id}/edit`) }

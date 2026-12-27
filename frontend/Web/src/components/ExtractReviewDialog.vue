@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="open" title="识别结果校对" width="920px" append-to-body>
+  <el-dialog v-model="open" title="识别结果校对" width="min(920px, 96vw)" append-to-body>
     <el-alert
       type="info"
       :closable="false"
@@ -20,7 +20,7 @@
         </el-table-column>
         <el-table-column label="指标" min-width="150">
           <template #default="{ row }">
-            <div>{{ row.indicatorName }}</div>
+            <div><small v-if="row.page">第 {{ row.page }} 页 · </small>{{ row.indicatorName }}</div>
             <div class="raw" v-if="row.rawName && row.rawName !== row.indicatorName">
               原文：{{ row.rawName }}
             </div>
@@ -74,6 +74,7 @@
     <template v-if="extras.length">
       <div class="section-title">未匹配 {{ extras.length }} 项（指标库里没有，可手动指定）</div>
       <el-table :data="extras" size="small" border>
+        <el-table-column prop="page" label="页" width="48" />
         <el-table-column width="46" align="center">
           <template #default="{ row }"><el-checkbox v-model="row.use" /></template>
         </el-table-column>
@@ -275,6 +276,18 @@ function markEdited(row) {
 }
 
 function handleApply() {
+  const picked = [...rows.value, ...extras.value].filter(r => r.use && r.indicatorId)
+  if (picked.some(row => row.warning?.includes('无法自动换算'))) {
+    return ElMessage.warning('有单位不兼容的结果，请取消勾选并按指标单位手动录入')
+  }
+  if (extras.value.some(row => row.use && row.indicatorId && row.rawUnit &&
+      props.indicators.find(i => i.id === row.indicatorId)?.unit !== row.rawUnit)) {
+    return ElMessage.warning('未匹配项的单位与目标指标不一致，请手动核对后录入')
+  }
+  if (picked.some(r => !String(r.valueInput ?? '').trim() ||
+      [r.refMin, r.refMax].some(v => v != null && v !== '' && !Number.isFinite(Number(v))))) {
+    return ElMessage.warning('请检查已选行的结果与区间')
+  }
   const items = []
   const push = (row) => {
     if (!row.indicatorId) return
