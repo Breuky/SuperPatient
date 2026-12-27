@@ -48,7 +48,7 @@
             AND r.exam_date >= #{startDate}
         </if>
         <if test="endDate != null and endDate != ''">
-            AND r.exam_date &lt;= DATE_ADD(#{endDate}, INTERVAL 1 DAY)
+            AND r.exam_date &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)
         </if>
         ORDER BY r.exam_date ASC
     </select>

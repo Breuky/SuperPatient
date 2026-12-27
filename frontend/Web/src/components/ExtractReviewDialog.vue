@@ -37,9 +37,9 @@
         <el-table-column label="参考区间" width="180">
           <template #default="{ row }">
             <div class="range">
-              <el-input v-model="row.refMin" size="small" placeholder="下限" />
+              <el-input v-model="row.refMin" @input="markEdited(row)" size="small" placeholder="下限" />
               <span>~</span>
-              <el-input v-model="row.refMax" size="small" placeholder="上限" />
+              <el-input v-model="row.refMax" @input="markEdited(row)" size="small" placeholder="上限" />
             </div>
           </template>
         </el-table-column>
@@ -269,12 +269,18 @@ function abnormalOf(row) {
   return 0
 }
 
+function markEdited(row) {
+  row.refSource = 'report'
+  row.refText = null
+}
+
 function handleApply() {
   const items = []
   const push = (row) => {
     if (!row.indicatorId) return
     const item = {
       indicatorId: row.indicatorId,
+      refSource: row.refSource || null,
       rawName: row.rawName || null,
       rawUnit: row.rawUnit || null,
       refText: row.refText || null
@@ -295,6 +301,12 @@ function handleApply() {
   rows.value.filter(r => r.use).forEach(push)
   extras.value.filter(r => r.use && r.indicatorId).forEach(push)
 
+  if (new Set(items.map(i => i.indicatorId)).size !== items.length) {
+    return ElMessage.warning('同一指标只能选择一个结果')
+  }
+  if (items.some(i => i.refMin != null && i.refMax != null && i.refMin > i.refMax)) {
+    return ElMessage.warning('请检查参考区间上下限')
+  }
   emit('apply', items)
   open.value = false
 }

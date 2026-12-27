@@ -41,7 +41,7 @@ public class ReportExtractionService {
     private static final Pattern RANGE = Pattern.compile("^(-?\\d+(?:\\.\\d+)?)\\s*[-~～—]\\s*(-?\\d+(?:\\.\\d+)?)$");
     private static final BigDecimal MAX_REASONABLE = new BigDecimal("1000000");
     /** 有些医院模板把单位和数值挤在一个字段里，如 "6 10^9/L" */
-    private static final Pattern VALUE_WITH_UNIT = Pattern.compile("^(-?\\d+(?:\\.\\d+)?)\\s*(\\S.*)$");
+    private static final Pattern VALUE_WITH_UNIT = Pattern.compile("^(-?\\d+(?:\\.\\d+)?)\\s*([\\p{L}µμ%‰×/]+.*|10[\\^*].+)$");
 
     private final FileService fileService;
     private final IndicatorMapper indicatorMapper;
@@ -237,7 +237,7 @@ public class ReportExtractionService {
                 // 未匹配行同样要把 "0.15 mmol/L" 拆成数值 + 单位，方便人工判断
                 String displayValue = rawValue;
                 String displayUnit = rawUnit;
-                if (rawValue != null) {
+                if (rawValue != null && parseNumber(rawValue) == null) {
                     Matcher vm = VALUE_WITH_UNIT.matcher(rawValue.trim());
                     if (vm.matches()) {
                         displayValue = vm.group(1);
@@ -312,13 +312,16 @@ public class ReportExtractionService {
 
         if (value == null) {
             c.setValueText(rawValue);
+            if ("number".equals(indicator.getValueType())) {
+                warnings.add("结果含限定符或非数值，将保留原文，不作为精确数值绘图");
+            }
         } else {
             UnitNormalizer.Result unit = UnitNormalizer.normalize(unitText, indicator.getUnit());
             if (unit.converted()) {
-                // 数值和参考区间必须一起换算，否则异常判定会错位
+                // 仅报告区间与原值同单位，规则与默认区间已经是目标单位
                 value = value.multiply(unit.factor());
-                if (range[0] != null) range[0] = range[0].multiply(unit.factor());
-                if (range[1] != null) range[1] = range[1].multiply(unit.factor());
+                if ("report".equals(resolved.source()) && range[0] != null) range[0] = range[0].multiply(unit.factor());
+                if ("report".equals(resolved.source()) && range[1] != null) range[1] = range[1].multiply(unit.factor());
             }
             if (unit.warning() != null) {
                 warnings.add(unit.warning());
@@ -438,7 +441,6 @@ public class ReportExtractionService {
     static BigDecimal parseNumber(String raw) {
         if (raw == null) return null;
         String cleaned = raw.replaceAll("[,，\\s]", "")
-                .replaceAll("^[<>≤≥＜＞]=?", "")
                 .replaceAll("[↑↓*#]", "");
         if (cleaned.isEmpty()) return null;
         try {

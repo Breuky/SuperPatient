@@ -26,9 +26,9 @@
     <div class="input-area">
       <template v-if="indicator.valueType === 'number'">
         <input
-          type="number"
+          :type="modelValue?.valueText ? 'text' : 'number'"
           class="num-input"
-          :value="modelValue?.valueDecimal ?? ''"
+          :value="modelValue?.valueText ?? modelValue?.valueDecimal ?? ''"
           :placeholder="placeholder"
           @input="onNumberInput"
         />
@@ -87,6 +87,7 @@ function base() {
 
 function onNumberInput(e) {
   const val = e.target.value
+  if (val && !Number.isFinite(Number(val))) return onTextInput(e)
   // 保留 refMin/refMax/refSource 等字段，否则手改一次数值就把报告区间丢了
   emit('update:modelValue', {
     ...base(),

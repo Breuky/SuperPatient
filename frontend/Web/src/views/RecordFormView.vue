@@ -9,7 +9,7 @@
     <el-card v-loading="loading">
       <!-- Category selector -->
       <el-form-item label="检查类型" required>
-        <el-radio-group v-model="form.categoryId">
+        <el-radio-group :model-value="form.categoryId" :disabled="isEdit || parsing || saving" @update:model-value="changeCategory">
           <el-radio-button
             v-for="c in categories" :key="c.id"
             :value="c.id"
@@ -139,7 +139,7 @@
     </el-card>
 
     <div style="margin-top:16px;display:flex;gap:12px">
-      <el-button type="success" size="large" :loading="uploading" @click="handleSave">保存</el-button>
+      <el-button type="success" size="large" :loading="saving" :disabled="uploading || parsing || loading" @click="handleSave">保存</el-button>
       <el-button size="large" @click="$router.back()">取消</el-button>
     </div>
 
@@ -185,6 +185,14 @@ const form = reactive({
 })
 
 const valueMap = reactive({})
+const saving = ref(false)
+function changeCategory(id) {
+  if (isEdit.value || form.categoryId === id) return
+  if (Object.keys(valueMap).length && !window.confirm('切换检查类型会清空已填指标，继续吗？')) return
+  Object.keys(valueMap).forEach(key => delete valueMap[key])
+  extractResult.value = null
+  form.categoryId = id
+}
 const uploadedUrl = ref('')
 const selectedFile = ref(null)
 /** 默认不保留原图：识别完即丢弃，只有勾选才写盘 */
@@ -259,6 +267,9 @@ async function handleParse() {
 function applyExtraction(items) {
   if (!items.length) return ElMessage.warning('没有选择可入库的项')
 
+  if (new Set(items.map(i => i.indicatorId)).size !== items.length) {
+    return ElMessage.warning('同一个指标只能选择一行，请重新校对')
+  }
   for (const item of items) {
     valueMap[item.indicatorId] = { ...item }
   }
@@ -305,8 +316,10 @@ function toDateTime(date) {
 }
 
 async function handleSave() {
+  if (saving.value || uploading.value || parsing.value || loading.value) return
   if (!form.categoryId) return alert('请选择检查类型')
   if (!form.examDate) return alert('请选择检查日期')
+  saving.value = true
   try {
     // 勾了「保留」但还没上传（用户没点 AI 识别）：保存时补一次上传，否则图片会丢
     if (keepImage.value && selectedFile.value && !uploadedUrl.value) {
@@ -335,7 +348,7 @@ async function handleSave() {
       await recordApi.create(data)
     }
     router.back()
-  } catch (e) { alert('保存失败: ' + e.message) }
+  } catch (e) { alert('保存失败: ' + e.message) } finally { saving.value = false }
 }
 
 onMounted(async () => {

@@ -174,6 +174,28 @@ class ReportExtractionServiceTest {
         verify(fileService, never()).load(anyLong());
     }
 
+    @Test
+    void preservesNumbersQualifiersAndDefaultUnits() {
+        stubPool();
+        when(llm.extract(any(), any(), any())).thenReturn("""
+            {"items":[{"name":"HGB","value":"12.5","unit":"g/dL"},
+                      {"name":"WBC","value":"<0.04"},
+                      {"name":"extra1","value":"123","unit":"g/L"},
+                      {"name":"extra2","value":"12.5"},
+                      {"name":"extra3","value":"12.5 g/L"}]}
+            """);
+        var result = service.parseBytes(new byte[0], "image/png", 1, false);
+        var hgb = result.getCandidates().getFirst();
+        assertEquals(0, hgb.getRefMin().compareTo(new BigDecimal("120")));
+        assertEquals(0, hgb.getIsAbnormal());
+        assertEquals("<0.04", result.getCandidates().get(1).getValueText());
+        assertNull(result.getCandidates().get(1).getValueDecimal());
+        assertEquals("123", result.getUnmatched().get(0).getRawValue());
+        assertEquals("12.5", result.getUnmatched().get(1).getRawValue());
+        assertNull(result.getUnmatched().get(1).getRawUnit());
+        assertEquals("g/L", result.getUnmatched().get(2).getRawUnit());
+    }
+
     private void stubPool() {
         when(valueMapper.findLatestValues(any())).thenReturn(List.of());
         when(indicatorMapper.findVisibleByCategory(anyInt(), any())).thenReturn(List.of(

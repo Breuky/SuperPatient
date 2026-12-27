@@ -187,6 +187,15 @@ class RecordServiceTest {
         assertTrue(e.getMessage().contains("不能晚于今天"));
     }
 
+    @Test
+    void rejectsMixedCategoriesAndDuplicates() {
+        stubIndicator(indicator(1, null, null));
+        var mixed = request(item(1, "1"));
+        mixed.setCategoryId(2);
+        assertThrows(BusinessException.class, () -> recordService.create(mixed));
+        assertThrows(BusinessException.class, () -> recordService.create(request(item(1, "1"), item(1, "2"))));
+    }
+
     private List<ExamValue> capturedValues() {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ExamValue>> captor = ArgumentCaptor.forClass(List.class);
@@ -216,6 +225,7 @@ class RecordServiceTest {
     private ExamIndicator indicator(int id, String min, String max) {
         ExamIndicator indicator = new ExamIndicator();
         indicator.setId(id);
+        indicator.setCategoryId(1);
         indicator.setName("指标" + id);
         indicator.setValueType("number");
         indicator.setStatus(1);

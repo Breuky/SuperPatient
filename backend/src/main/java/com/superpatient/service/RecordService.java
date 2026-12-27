@@ -114,6 +114,7 @@ public class RecordService {
 
         ExamRecord record = new ExamRecord();
         record.setUserId(userId);
+        if (request.getCategoryId() == null) throw new BusinessException("请选择检查类型");
         record.setCategoryId(request.getCategoryId());
         record.setExamDate(parseExamDate(request.getExamDate()));
         record.setHospital(request.getHospital());
@@ -124,7 +125,7 @@ public class RecordService {
 
         ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
                 userMapper.findById(userId), toLocalDate(record.getExamDate()));
-        List<ExamValue> values = buildValues(record.getId(), request.getValues(), ctx, userId);
+        List<ExamValue> values = buildValues(record.getId(), request.getValues(), ctx, userId, record.getCategoryId());
         if (!values.isEmpty()) {
             valueMapper.batchInsert(values);
         }
@@ -177,7 +178,7 @@ public class RecordService {
                     ? record.getExamDate() : existing.getExamDate();
             ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
                     userMapper.findById(existing.getUserId()), toLocalDate(examDate));
-            List<ExamValue> values = buildValues(id, request.getValues(), ctx, existing.getUserId());
+            List<ExamValue> values = buildValues(id, request.getValues(), ctx, existing.getUserId(), existing.getCategoryId());
             if (!values.isEmpty()) {
                 valueMapper.batchInsert(values);
             }
@@ -203,13 +204,17 @@ public class RecordService {
     }
 
     private List<ExamValue> buildValues(Long recordId, List<ValueItem> items,
-                                        ReferenceRangeService.UserContext ctx, Long userId) {
+                                        ReferenceRangeService.UserContext ctx, Long userId, Integer categoryId) {
         List<ExamValue> values = new ArrayList<>();
         if (items == null) return values;
 
+        if (items.stream().anyMatch(it -> it == null || it.getIndicatorId() == null)) {
+            throw new BusinessException("检查指标不能为空");
+        }
         // 一次查回全部指标定义 + 一次算完全部区间：20 个指标从 41 次查询降到 3 次
         List<Integer> ids = items.stream().map(ValueItem::getIndicatorId)
                 .filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.size() != items.size()) throw new BusinessException("同一次检查不能重复录入同一指标");
         Map<Integer, ExamIndicator> pool = ids.isEmpty() ? Map.of()
                 : indicatorMapper.findByIds(ids).stream()
                     .collect(java.util.stream.Collectors.toMap(ExamIndicator::getId, it -> it));
@@ -230,6 +235,16 @@ public class RecordService {
                 throw new BusinessException("指标不存在或无权使用: " + item.getIndicatorId());
             }
 
+            if (!Objects.equals(categoryId, ind.getCategoryId())) {
+                throw new BusinessException("指标与检查分类不匹配，请重新选择");
+            }
+            if (item.getRefMin() != null && item.getRefMax() != null
+                    && item.getRefMin().compareTo(item.getRefMax()) > 0) {
+                throw new BusinessException("参考区间下限不能大于上限");
+            }
+            if ((item.getValueDecimal() == null) == (item.getValueText() == null || item.getValueText().isBlank())) {
+                throw new BusinessException("每个指标需要填写一个数值或文本结果");
+            }
             ExamValue v = new ExamValue();
             v.setRecordId(recordId);
             v.setIndicatorId(item.getIndicatorId());
