@@ -193,6 +193,7 @@ function changeCategory(id) {
   extractResult.value = null
   form.categoryId = id
 }
+let originalDay = ''
 const uploadedUrl = ref('')
 const selectedFile = ref(null)
 /** 默认不保留原图：识别完即丢弃，只有勾选才写盘 */
@@ -271,7 +272,12 @@ function applyExtraction(items) {
     return ElMessage.warning('同一个指标只能选择一行，请重新校对')
   }
   for (const item of items) {
-    valueMap[item.indicatorId] = { ...item }
+    // 非报告区间由后端按最终检查日期重算，避免提前冻结预览值。
+    const value = { ...item }
+    if (value.refSource && value.refSource !== 'report') {
+      value.refMin = value.refMax = value.refText = null
+    }
+    valueMap[item.indicatorId] = value
   }
 
   const r = extractResult.value || {}
@@ -333,13 +339,15 @@ async function handleSave() {
     }
 
     const values = Object.values(valueMap).filter(v => v && (v.valueDecimal != null || v.valueText))
+    const changedDay = isEdit.value && originalDay !== form.examDate.slice(0, 10)
     const data = {
       ...form,
       // 勾了保留才带上图片；没勾但也没换图（编辑旧记录）时保留原值
       imageUrl: keepImage.value
         ? (uploadedUrl.value || null)
         : (selectedFile.value ? null : (uploadedUrl.value || null)),
-      values
+      values: values.map(v => changedDay && v.refSource && v.refSource !== 'report'
+        ? { ...v, refMin: null, refMax: null, refText: null } : v)
     }
 
     if (isEdit.value) {
@@ -363,6 +371,7 @@ onMounted(async () => {
       const r = recordRes.data
       form.categoryId = r.categoryId
       form.examDate = r.examDate
+      originalDay = r.examDate.slice(0, 10)
       form.hospital = r.hospital || ''
       form.doctor = r.doctor || ''
       form.notes = r.notes || ''

@@ -25,14 +25,12 @@ const hasData = computed(() => props.points && props.points.length > 0)
  */
 function refOf(point) {
   const ind = props.indicator || {}
-  const min = point?.refMin ?? ind.normalMin
-  const max = point?.refMax ?? ind.normalMax
-  return [min ?? null, max ?? null]
+  if (point?.refMin != null || point?.refMax != null) return [point.refMin, point.refMax]
+  return [ind.normalMin ?? null, ind.normalMax ?? null]
 }
 
 function refLabel(point) {
   const [min, max] = refOf(point)
-  if (point?.refText) return point.refText
   if (min != null && max != null) return `${min} ~ ${max}`
   if (min != null) return `> ${min}`
   if (max != null) return `< ${max}`

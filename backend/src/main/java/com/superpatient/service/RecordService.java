@@ -273,7 +273,7 @@ public class RecordService {
      */
     private ReferenceRangeService.Resolved effectiveRange(ValueItem item, ExamIndicator ind,
                                                           ReferenceRangeService.Resolved preResolved) {
-        if (item.getRefMin() != null || item.getRefMax() != null) {
+        if (!"default".equals(item.getRefSource()) && (item.getRefMin() != null || item.getRefMax() != null)) {
             // 带上来源：报告没印区间时，候选里的区间其实是规则算的（source=rule）
             String source = item.getRefSource() != null && !item.getRefSource().isBlank()
                     ? item.getRefSource() : "report";

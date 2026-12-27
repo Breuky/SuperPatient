@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superpatient.dto.ExtractResultVO;
 import com.superpatient.entity.ExamIndicator;
+import com.superpatient.entity.User;
+import java.time.LocalDate;
 import com.superpatient.exception.BusinessException;
 import com.superpatient.extract.DoubleReadReconciler;
 import com.superpatient.extract.ExtractionPrompt;
@@ -85,19 +87,18 @@ public class ReportExtractionService {
      */
     public ExtractResultVO parseBytes(byte[] bytes, String mimeType, Integer categoryId, boolean doubleRead) {
         List<ExamIndicator> pool = indicatorMapper.findVisibleByCategory(categoryId, CurrentHolder.getCurrentId());
-        ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
-                userMapper.findById(CurrentHolder.getCurrentId()));
+        User user = userMapper.findById(CurrentHolder.getCurrentId());
         String prompt = ExtractionPrompt.build(pool);
         Map<Integer, BigDecimal> lastValues = loadLastValues();
         if (doubleRead) {
-            return parseDouble(bytes, mimeType, prompt, pool, categoryId, ctx, lastValues);
+            return parseDouble(bytes, mimeType, prompt, pool, categoryId, user, lastValues);
         }
 
         String raw = llmVisionClient.extract(bytes, mimeType, prompt);
         // 原始输出里可能有姓名、医院、指标值，只记长度，不落内容
         log.info("抽取完成: engine={}, chars={}", llmVisionClient.displayName(), raw.length());
 
-        return assemble(raw, pool, categoryId, ctx, lastValues);
+        return assemble(raw, pool, categoryId, user, lastValues);
     }
 
     /**
@@ -106,7 +107,7 @@ public class ReportExtractionService {
      */
     private ExtractResultVO parseDouble(byte[] bytes, String mimeType, String prompt,
                                         List<ExamIndicator> pool, Integer categoryId,
-                                        ReferenceRangeService.UserContext ctx,
+                                        User user,
                                         Map<Integer, BigDecimal> lastValues) {
         CompletableFuture<String> first = CompletableFuture.supplyAsync(
                 () -> llmVisionClient.extract(bytes, mimeType, prompt));
@@ -122,11 +123,11 @@ public class ReportExtractionService {
             log.warn("精读的两次调用有一路失败，退化为单读: {}", e.getMessage());
             String single = safeJoin(first, second);
             if (single == null) throw new BusinessException("模型调用失败，请稍后重试");
-            return assemble(single, pool, categoryId, ctx, lastValues);
+            return assemble(single, pool, categoryId, user, lastValues);
         }
 
-        ExtractResultVO vo1 = safeAssemble(raw1, pool, categoryId, ctx, lastValues);
-        ExtractResultVO vo2 = safeAssemble(raw2, pool, categoryId, ctx, lastValues);
+        ExtractResultVO vo1 = safeAssemble(raw1, pool, categoryId, user, lastValues);
+        ExtractResultVO vo2 = safeAssemble(raw2, pool, categoryId, user, lastValues);
         if (vo1 == null && vo2 == null) throw new BusinessException("模型返回的 JSON 无法解析");
         if (vo1 == null) return vo2;
         if (vo2 == null) return vo1;
@@ -186,10 +187,10 @@ public class ReportExtractionService {
     }
 
     private ExtractResultVO safeAssemble(String raw, List<ExamIndicator> pool, Integer categoryId,
-                                         ReferenceRangeService.UserContext ctx,
+                                         User user,
                                          Map<Integer, BigDecimal> lastValues) {
         try {
-            return assemble(raw, pool, categoryId, ctx, lastValues);
+            return assemble(raw, pool, categoryId, user, lastValues);
         } catch (Exception e) {
             log.warn("精读有一路结果无法解析: {}", e.getMessage());
             return null;
@@ -197,13 +198,24 @@ public class ReportExtractionService {
     }
 
     private ExtractResultVO assemble(String raw, List<ExamIndicator> pool, Integer categoryId,
-                                     ReferenceRangeService.UserContext ctx,
+                                     User user,
                                      Map<Integer, BigDecimal> lastValues) {
         JsonNode root = readJson(raw);
+        LocalDate date = null;
+        String rawDate = text(root, "examDate");
+        if (rawDate != null && rawDate.length() >= 10) {
+            try {
+                date = LocalDate.parse(rawDate.substring(0, 10));
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // 无效模型日期留给校对页，保存时仍须通过日期校验。
+            }
+        }
+        var ctx = ReferenceRangeService.UserContext.of(user, date);
+
 
         ExtractResultVO vo = new ExtractResultVO();
         vo.setCategoryId(categoryId);
-        vo.setExamDate(text(root, "examDate"));
+        vo.setExamDate(date == null ? null : rawDate);
         vo.setHospital(text(root, "hospital"));
         vo.setEngine(llmVisionClient.displayName());
         vo.setCandidates(new ArrayList<>());

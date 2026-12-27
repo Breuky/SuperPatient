@@ -49,7 +49,13 @@ public class IndicatorService {
 
     @Transactional
     public boolean update(Integer id, IndicatorUpdateRequest request, Long userId) {
-        requireWritable(id, userId);
+        var existing = requireWritable(id, userId);
+        boolean changesMeaning = (request.getUnit() != null && !request.getUnit().equals(existing.getUnit()))
+                || (request.getValueType() != null && !request.getValueType().equals(existing.getValueType()))
+                || (request.getCategoryId() != null && !request.getCategoryId().equals(existing.getCategoryId()));
+        if (changesMeaning && indicatorMapper.existsValuesByIndicatorId(id)) {
+            throw new BusinessException("该指标已有历史记录，变更单位、类型或分类请新建指标");
+        }
         if (request.getName() != null && request.getCategoryId() != null) {
             requireUniqueName(request.getCategoryId(), request.getName(), userId, id);
         }
@@ -85,11 +91,12 @@ public class IndicatorService {
     /**
      * 只有本人的私有指标可维护。公共指标只读，别人的私有指标一律当作不存在（避免探测存在性）。
      */
-    private void requireWritable(Integer id, Long userId) {
+    private ExamIndicator requireWritable(Integer id, Long userId) {
         ExamIndicator existing = indicatorMapper.findById(id);
         if (existing == null || existing.getOwnerId() == null || !existing.getOwnerId().equals(userId)) {
             throw new BusinessException("指标不存在或无权修改");
         }
+        return existing;
     }
 
     /**

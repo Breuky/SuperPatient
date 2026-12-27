@@ -41,8 +41,11 @@ def _fast_answer(kind, box):
     records = data.get("records") or []
     first = records[0] if records else {}
 
-    if kind == "count":
-        summary = "你一共有 %s 次检查记录。" % (total if total is not None else len(records))
+    if (data.get("error") or type(total) is not int or total < 0
+            or bool(records) != bool(total) or (first and not first.get("date"))):
+        summary = "暂时无法读取检查记录，请稍后重试。"
+    elif kind == "count":
+        summary = "你一共有 %s 次检查记录。" % (total)
     elif kind == "last_date":
         if not first:
             summary = "还没有检查记录。"

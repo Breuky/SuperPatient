@@ -33,7 +33,7 @@
       <template v-if="trendData">
         <TrendChart :indicator="trendData.indicator" :points="trendData.points" />
         <div class="chart-hint">
-          绿色区域为该次报告印刷的参考区间；不同医院/不同时期的区间可能不同，因此区间会呈阶梯变化。
+          绿色区域为该次检查适用的参考区间；不同医院/不同时期的区间可能不同，因此区间会呈阶梯变化。
         </div>
 
         <el-card v-if="trendData.points.length" header="历史数据" style="margin-top:16px" body-style="padding: 0">
@@ -56,7 +56,7 @@
                   size="small"
                   type="info"
                   style="margin-left:6px"
-                >本次报告</el-tag>
+                >{{ row.refSource === 'report' ? '本次报告' : row.refSource === 'default' ? '指标默认' : '参考规则' }}</el-tag>
               </template>
             </el-table-column>
           </el-table>
@@ -98,8 +98,9 @@ function onFocusFilterChange() {
 
 function rangeText(row) {
   const ind = trendData.value?.indicator || {}
-  const min = row.refMin ?? ind.normalMin
-  const max = row.refMax ?? ind.normalMax
+  const hasRange = row.refMin != null || row.refMax != null
+  const min = hasRange ? row.refMin : ind.normalMin
+  const max = hasRange ? row.refMax : ind.normalMax
   if (min == null && max == null) return '-'
   return `${min ?? '-'} ~ ${max ?? '-'}`
 }

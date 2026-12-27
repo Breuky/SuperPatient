@@ -31,18 +31,16 @@ public class TrendService {
         List<ExamValue> values = valueMapper.findByUserIdAndIndicatorId(
                 userId, indicatorId, startDate, endDate);
 
-        ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
-                userMapper.findById(userId));
-        ReferenceRangeService.Resolved rule = referenceRangeService.resolve(ind.getId(), ctx);
-
+        var user = userMapper.findById(userId);
+        var rules = new java.util.HashMap<ReferenceRangeService.UserContext,
+                java.util.Optional<ReferenceRangeService.Resolved>>();
         TrendVO vo = new TrendVO();
         TrendVO.TrendIndicator ti = new TrendVO.TrendIndicator();
         ti.setId(ind.getId());
         ti.setName(ind.getName());
         ti.setUnit(ind.getUnit());
-        // 指标级默认带性别年龄规则，前端在点没有快照时用它兜底
-        ti.setNormalMin(rule != null ? rule.min() : ind.getNormalMin());
-        ti.setNormalMax(rule != null ? rule.max() : ind.getNormalMax());
+        ti.setNormalMin(ind.getNormalMin());
+        ti.setNormalMax(ind.getNormalMax());
         vo.setIndicator(ti);
 
         List<TrendVO.TrendPoint> points = new ArrayList<>();
@@ -55,8 +53,14 @@ public class TrendService {
                     ? v.getExamDate().format(DateTimeFormatter.ISO_LOCAL_DATE)
                     : null);
             boolean hasSnapshot = v.getRefMin() != null || v.getRefMax() != null;
-            p.setRefMin(hasSnapshot ? v.getRefMin() : (rule != null ? rule.min() : null));
-            p.setRefMax(hasSnapshot ? v.getRefMax() : (rule != null ? rule.max() : null));
+            var ctx = ReferenceRangeService.UserContext.of(user,
+                    v.getExamDate() == null ? null : v.getExamDate().toLocalDate());
+            var rule = hasSnapshot ? null : rules.computeIfAbsent(ctx, key -> java.util.Optional.ofNullable(
+                    referenceRangeService.resolve(ind.getId(), key))).orElse(null);
+            p.setRefMin(hasSnapshot ? v.getRefMin() : rule != null ? rule.min() : ind.getNormalMin());
+            p.setRefMax(hasSnapshot ? v.getRefMax() : rule != null ? rule.max() : ind.getNormalMax());
+            p.setRefSource(hasSnapshot ? (v.getRefSource() == null ? "report" : v.getRefSource())
+                    : rule == null ? "default" : rule.source());
             p.setRefText(v.getRefText());
             points.add(p);
         }
