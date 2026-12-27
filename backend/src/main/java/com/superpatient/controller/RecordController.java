@@ -45,6 +45,17 @@ public class RecordController {
         return Result.success(vo);
     }
 
+    @GetMapping("/records/{id}/workbook")
+    public org.springframework.http.ResponseEntity<byte[]> workbook(@PathVariable Long id) throws java.io.IOException {
+        var detail = recordService.detail(id);
+        if (detail == null) return org.springframework.http.ResponseEntity.notFound().build();
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Cache-Control", "private, no-store")
+                .header("Content-Disposition", "attachment; filename=record-" + id + ".xlsx")
+                .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                .body(com.superpatient.service.RecordWorkbook.export(detail));
+    }
+
     @Operation(summary = "新增检查记录", description = "一次请求同时创建记录和所有指标值，后端自动计算 isAbnormal")
     @PostMapping("/records")
     public Result create(@RequestBody RecordCreateRequest request) {

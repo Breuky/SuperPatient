@@ -23,7 +23,7 @@
             DATE_FORMAT(r.exam_date, '%Y-%m-%dT%H:%i:%s') AS examDate,
             r.hospital,
             r.doctor,
-            r.image_url AS imageUrl,
+            SUBSTRING_INDEX(r.image_url, ',', 1) AS imageUrl,
             (SELECT COUNT(*) FROM exam_value v WHERE v.record_id = r.id) AS totalIndicators,
             (SELECT COUNT(*) FROM exam_value v WHERE v.record_id = r.id AND v.is_abnormal != 0) AS abnormalCount
         FROM exam_record r
@@ -36,7 +36,7 @@
             AND r.exam_date >= #{startDate}
         </if>
         <if test="endDate != null and endDate != ''">
-            AND r.exam_date &lt;= DATE_ADD(#{endDate}, INTERVAL 1 DAY)
+            AND r.exam_date &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)
         </if>
         ORDER BY r.exam_date DESC
     </select>

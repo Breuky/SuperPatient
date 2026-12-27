@@ -17,6 +17,11 @@
               :value="item.indicatorId"
             />
           </el-select>
+          <el-select v-model="otherIds" multiple :multiple-limit="3" clearable
+            class="indicator-select" placeholder="添加对比指标（最多三项）" @change="loadTrend">
+            <el-option v-for="i in trendable.filter(i => i.indicatorId !== selectedId)"
+              :key="i.indicatorId" :label="i.indicatorName" :value="i.indicatorId" />
+          </el-select>
           <el-checkbox v-model="onlyFocused" @change="onFocusFilterChange">只看关注指标</el-checkbox>
           <span v-if="onlyFocused && !visibleTrendable.length" class="focus-empty">
             还没有关注的指标，去录入页点亮 ★
@@ -30,10 +35,14 @@
         description="至少录一条带数值的检查记录，才能画出趋势"
       />
 
-      <template v-if="trendData">
-        <TrendChart :indicator="trendData.indicator" :points="trendData.points" />
+      <template v-if="trendData && selectedId">
+        <div v-for="series in [trendData, ...others]" :key="series.indicator.id">
+          <h3>{{ series.indicator.name }} · {{ series.indicator.unit }}</h3>
+          <TrendChart :indicator="series.indicator" :points="series.points" />
+        </div>
+        <p v-if="others.length">各图按各自检查日期与单位绘制。下方明细为主指标。</p>
         <div class="chart-hint">
-          绿色区域为该次报告印刷的参考区间；不同医院/不同时期的区间可能不同，因此区间会呈阶梯变化。
+          绿色区域为该次检查适用的参考区间；不同医院/不同时期的区间可能不同，因此区间会呈阶梯变化。
         </div>
 
         <el-card v-if="trendData.points.length" header="历史数据" style="margin-top:16px" body-style="padding: 0">
@@ -56,7 +65,7 @@
                   size="small"
                   type="info"
                   style="margin-left:6px"
-                >本次报告</el-tag>
+                >{{ row.refSource === 'report' ? '本次报告' : row.refSource === 'default' ? '指标默认' : '参考规则' }}</el-tag>
               </template>
             </el-table-column>
           </el-table>
@@ -67,6 +76,7 @@
 </template>
 
 <script setup>
+import { ElCard, ElCheckbox, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { trendApi } from '@/api/trend'
 import { focusApi } from '@/api/focus'
@@ -74,9 +84,14 @@ import TrendChart from '@/components/TrendChart.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
+import { useRoute } from 'vue-router'
+const route = useRoute()
 const trendable = ref([])
 const trendData = ref(null)
 const selectedId = ref(null)
+const otherIds = ref([])
+const others = ref([])
+let version = 0
 const loading = ref(true)
 const onlyFocused = ref(false)
 const focusIds = ref(new Set())
@@ -98,8 +113,9 @@ function onFocusFilterChange() {
 
 function rangeText(row) {
   const ind = trendData.value?.indicator || {}
-  const min = row.refMin ?? ind.normalMin
-  const max = row.refMax ?? ind.normalMax
+  const hasRange = row.refMin != null || row.refMax != null
+  const min = hasRange ? row.refMin : ind.normalMin
+  const max = hasRange ? row.refMax : ind.normalMax
   if (min == null && max == null) return '-'
   return `${min ?? '-'} ~ ${max ?? '-'}`
 }
@@ -111,11 +127,21 @@ function valueClass(isAbnormal) {
 }
 
 async function loadTrend() {
+  const current = ++version
   if (!selectedId.value) return
+  otherIds.value = otherIds.value.filter(id => id !== selectedId.value)
+  loading.value = true
   try {
-    const res = await trendApi.get({ indicatorId: selectedId.value })
-    trendData.value = res.data
-  } catch (e) { console.error(e) }
+    const results = await Promise.all([selectedId.value, ...otherIds.value].map(indicatorId => trendApi.get({ indicatorId })))
+    if (version !== current) return
+    trendData.value = results[0].data
+    others.value = results.slice(1).map(r => r.data).filter(Boolean)
+  } catch (e) {
+    if (version === current) {
+      trendData.value = null
+      ElMessage.error(e.message)
+    }
+  } finally { if (version === current) loading.value = false }
 }
 
 onMounted(async () => {
@@ -127,8 +153,8 @@ onMounted(async () => {
     const res = await trendApi.getTrendable()
     trendable.value = res.data
     if (res.data.length) {
-      selectedId.value = res.data[0].indicatorId
-      loadTrend()
+      selectedId.value = res.data.find(i => String(i.indicatorId) === route.query.indicator)?.indicatorId ?? res.data[0].indicatorId
+      await loadTrend()
     }
   } catch (e) { console.error(e) }
   loading.value = false

@@ -31,7 +31,10 @@ api.interceptors.response.use(
         localStorage.removeItem('user')
         window.location.href = '/login'
       }
-      return Promise.reject(new Error(error.response.data?.msg || `服务器错误 (${status})`))
+      const failure = new Error(error.response.data?.msg || `服务器错误 (${status})`)
+      failure.status = status
+      failure.retryAfter = Number(error.response.headers?.['retry-after'])
+      return Promise.reject(failure)
     }
     return Promise.reject(error)
   }

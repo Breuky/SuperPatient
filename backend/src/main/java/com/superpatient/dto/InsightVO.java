@@ -13,6 +13,8 @@ public class InsightVO {
     /** simple / agent / rule（模型不可用时的降级） */
     private String mode;
     private String summary;
+    /** 按工具实际读取的记录编号和日期生成，不使用模型编造的链接。 */
+    private Map<Long, String> sources = new java.util.LinkedHashMap<>();
     private List<Highlight> highlights = new ArrayList<>();
     private List<String> warnings = new ArrayList<>();
     /** 用户问的是病因/危害/要不要治疗这类医学判断，系统只给数据、不给结论 */

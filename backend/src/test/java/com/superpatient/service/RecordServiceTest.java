@@ -35,7 +35,9 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class RecordServiceTest {
+    @Mock private org.springframework.context.ApplicationEventPublisher events;
 
+    @Mock private com.superpatient.mapper.UploadFileMapper uploads;
     @Mock private RecordMapper recordMapper;
     @Mock private ValueMapper valueMapper;
     @Mock private UserMapper userMapper;
@@ -187,6 +189,30 @@ class RecordServiceTest {
         assertTrue(e.getMessage().contains("不能晚于今天"));
     }
 
+    @Test
+    void rejectsMixedCategoriesAndDuplicates() {
+        stubIndicator(indicator(1, null, null));
+        var mixed = request(item(1, "1"));
+        mixed.setCategoryId(2);
+        assertThrows(BusinessException.class, () -> recordService.create(mixed));
+        assertThrows(BusinessException.class, () -> recordService.create(request(item(1, "1"), item(1, "2"))));
+    }
+
+    @Test
+    void validatesEveryReportImageAndPreservesOrder() {
+        var request = request();
+        var owned = new com.superpatient.entity.UploadFile();
+        owned.setUserId(1L);
+        when(uploads.findById(1L)).thenReturn(owned);
+        request.setImageUrls(List.of("/api/files/1", "/api/files/2"));
+        assertThrows(BusinessException.class, () -> recordService.create(request));
+        when(uploads.findById(2L)).thenReturn(owned);
+        recordService.create(request);
+        var saved = ArgumentCaptor.forClass(com.superpatient.entity.ExamRecord.class);
+        verify(recordMapper).insert(saved.capture());
+        assertEquals("/api/files/1,/api/files/2", saved.getValue().getImageUrl());
+    }
+
     private List<ExamValue> capturedValues() {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ExamValue>> captor = ArgumentCaptor.forClass(List.class);
@@ -216,6 +242,7 @@ class RecordServiceTest {
     private ExamIndicator indicator(int id, String min, String max) {
         ExamIndicator indicator = new ExamIndicator();
         indicator.setId(id);
+        indicator.setCategoryId(1);
         indicator.setName("指标" + id);
         indicator.setValueType("number");
         indicator.setStatus(1);

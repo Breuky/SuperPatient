@@ -200,8 +200,8 @@
 </template>
 
 <script setup>
+import { ElAlert, ElButton, ElCard, ElCol, ElDialog, ElDivider, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElMessageBox, ElOption, ElRadioButton, ElRadioGroup, ElRow, ElSelect, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTag } from 'element-plus'
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { categoryApi } from '@/api/category'
 import { indicatorApi } from '@/api/indicator'
 import { referenceRangeApi } from '@/api/referenceRange'

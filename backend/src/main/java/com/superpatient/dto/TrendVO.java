@@ -28,5 +28,6 @@ public class TrendVO {
         private BigDecimal refMin;
         private BigDecimal refMax;
         private String refText;
+        private String refSource;
     }
 }

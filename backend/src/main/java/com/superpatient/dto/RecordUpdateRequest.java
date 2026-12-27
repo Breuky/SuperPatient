@@ -10,5 +10,6 @@ public class RecordUpdateRequest {
     private String doctor;
     private String notes;
     private String imageUrl;
+    private List<String> imageUrls;
     private List<ValueItem> values;
 }

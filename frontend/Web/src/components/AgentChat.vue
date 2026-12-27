@@ -7,9 +7,14 @@
           <el-tag size="small" effect="plain" class="scope-tag">{{ scopeText }}</el-tag>
         </div>
         <div class="actions">
-          <span class="hint">模型自己决定查哪些数据，可以连续追问</span>
+          <select v-if="sessions.length > 1" v-model="active" :disabled="asking" aria-label="切换会话" @change="selectChat">
+            <option v-for="(session, index) in sessions" :key="session.id" :value="index">
+              {{ session.items[0]?.text?.slice(0, 14) || '新对话' }}
+            </option>
+          </select>
+          <el-button v-if="messages.length || sessions.length > 1" :disabled="asking" text size="small" @click="deleteChat">删除会话</el-button>
           <el-button text size="small" @click="openMemory">记忆</el-button>
-          <el-button v-if="messages.length" text size="small" @click="resetChat">新对话</el-button>
+          <el-button v-if="messages.length" text size="small" :disabled="asking" @click="resetChat">新对话</el-button>
         </div>
       </div>
     </template>
@@ -144,6 +149,12 @@
             </el-tag>
           </div>
 
+          <div v-if="Object.keys(m.data.sources || {}).length" class="sources">
+            <span>本次查阅</span>
+            <router-link v-for="(date, id) in m.data.sources" :key="id" :to="'/records/' + id">
+              {{ date?.slice(0, 10) }} · #{{ id }}
+            </router-link>
+          </div>
           <p v-if="m.data.disclaimer" class="disclaimer">{{ m.data.disclaimer }}</p>
         </div>
       </div>
@@ -151,7 +162,7 @@
       <div v-if="asking" class="msg assistant">
         <div class="bubble assistant thinking">
           <el-icon class="is-loading"><Loading /></el-icon>
-          正在查数据…
+          {{ progress }}…
         </div>
       </div>
     </div>
@@ -168,7 +179,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElCard, ElDialog, ElEmpty, ElIcon, ElInput, ElTag } from 'element-plus'
+import { Loading } from '@element-plus/icons-vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import { insightApi } from '@/api/insight'
 import { memoryApi } from '@/api/memory'
 
@@ -197,23 +211,34 @@ const emptyHintText = computed(() => props.emptyHint || (props.recordId
   ? '数值和异常标记页面上已经能看到。这里更适合问对比和来源，比如「和上次比哪些项变差了」。'
   : '可以问全部记录：一共查过几次、哪项一直偏高、某个指标这几年怎么变。'))
 
-const chatKey = computed(() => 'insight-chat-' + (props.recordId ?? 'all'))
-
+const auth = useAuthStore()
+const progress = ref('')
+let pending
+let disposed = false
+onBeforeUnmount(() => { disposed = true; pending?.abort() })
+const chatKey = computed(() => 'sp-chat:' + auth.user?.id + ':' + (props.recordId ?? 'all'))
+const active = ref(0)
+const sessions = ref([])
+function emptyChat() { return { id: Date.now().toString(36), items: [] } }
 function persist() {
-  try { sessionStorage.setItem(chatKey.value, JSON.stringify(messages.value)) } catch (e) { /* 忽略配额 */ }
+  if (!auth.user?.id || disposed) return
+  try { sessionStorage.setItem(chatKey.value, JSON.stringify({ sessions: sessions.value, active: active.value })) }
+  catch { /* 存储不可用时仍可在本页继续会话 */ }
 }
-
-function restore() {
-  try {
-    const raw = sessionStorage.getItem(chatKey.value)
-    messages.value = raw ? (JSON.parse(raw) || []) : []
-  } catch (e) {
-    messages.value = []
-  }
+function selectChat() {
+  messages.value = sessions.value[active.value].items
+  draft.value = ''
+  persist()
   scrollToEnd()
 }
-
-watch(() => props.recordId, restore, { immediate: true })
+watch(chatKey, key => {
+  if (!auth.user?.id) return
+  let state
+  try { state = JSON.parse(sessionStorage.getItem(key)) } catch { /* 新会话 */ }
+  sessions.value = state?.sessions?.length ? state.sessions : [emptyChat()]
+  active.value = sessions.value[state?.active] ? state.active : 0
+  selectChat()
+}, { immediate: true })
 onMounted(scrollToEnd)
 
 /** 把一条解读压成纯文本，作为下一轮的上下文 */
@@ -257,9 +282,17 @@ async function send() {
   scrollToEnd()
 
   try {
-    const res = await insightApi.report(props.recordId, 'agent', question, history)
-    messages.value.push({ role: 'assistant', data: res.data })
+    progress.value = '正在连接'
+    pending = new AbortController()
+    const timer = setTimeout(() => pending.abort(), 90000)
+    try {
+      const data = await insightApi.stream(props.recordId, question, history, text => {
+        progress.value = text
+      }, pending.signal)
+      messages.value.push({ role: 'assistant', data })
+    } finally { clearTimeout(timer) }
   } catch (e) {
+    if (disposed) return
     messages.value.push({
       role: 'assistant',
       data: {
@@ -269,7 +302,7 @@ async function send() {
     })
   } finally {
     asking.value = false
-    persist()
+    if (!disposed) persist()
     scrollToEnd()
   }
 }
@@ -299,9 +332,17 @@ async function clearMemory() {
 }
 
 function resetChat() {
-  messages.value = []
-  draft.value = ''
-  try { sessionStorage.removeItem(chatKey.value) } catch (e) { /* 忽略 */ }
+  sessions.value.unshift(emptyChat())
+  active.value = 0
+  selectChat()
+}
+
+function deleteChat() {
+  if (!window.confirm('删除当前会话？此操作无法撤销。')) return
+  sessions.value.splice(active.value, 1)
+  if (!sessions.value.length) sessions.value.push(emptyChat())
+  active.value = 0
+  selectChat()
 }
 
 function scrollToEnd() {
@@ -314,6 +355,10 @@ defineExpose({ resetChat })
 </script>
 
 <style scoped>
+.sources { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; margin-top: 12px; }
+.sources a { color: var(--green-dark); }
+.actions select { max-width: 150px; padding: 5px; border-radius: 6px; border: 1px solid var(--border); }
+.head, .actions { flex-wrap: wrap; gap: 8px; }
 .head { display: flex; align-items: center; justify-content: space-between; }
 .title-wrap { display: flex; align-items: center; gap: 8px; }
 .title { font-weight: 600; }

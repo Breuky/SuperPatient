@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superpatient.dto.ExtractResultVO;
 import com.superpatient.entity.ExamIndicator;
+import com.superpatient.entity.User;
+import java.time.LocalDate;
 import com.superpatient.exception.BusinessException;
 import com.superpatient.extract.DoubleReadReconciler;
 import com.superpatient.extract.ExtractionPrompt;
@@ -41,7 +43,7 @@ public class ReportExtractionService {
     private static final Pattern RANGE = Pattern.compile("^(-?\\d+(?:\\.\\d+)?)\\s*[-~～—]\\s*(-?\\d+(?:\\.\\d+)?)$");
     private static final BigDecimal MAX_REASONABLE = new BigDecimal("1000000");
     /** 有些医院模板把单位和数值挤在一个字段里，如 "6 10^9/L" */
-    private static final Pattern VALUE_WITH_UNIT = Pattern.compile("^(-?\\d+(?:\\.\\d+)?)\\s*(\\S.*)$");
+    private static final Pattern VALUE_WITH_UNIT = Pattern.compile("^(-?\\d+(?:\\.\\d+)?)\\s*([\\p{L}µμ%‰×/]+.*|10[\\^*].+)$");
 
     private final FileService fileService;
     private final IndicatorMapper indicatorMapper;
@@ -85,19 +87,18 @@ public class ReportExtractionService {
      */
     public ExtractResultVO parseBytes(byte[] bytes, String mimeType, Integer categoryId, boolean doubleRead) {
         List<ExamIndicator> pool = indicatorMapper.findVisibleByCategory(categoryId, CurrentHolder.getCurrentId());
-        ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
-                userMapper.findById(CurrentHolder.getCurrentId()));
+        User user = userMapper.findById(CurrentHolder.getCurrentId());
         String prompt = ExtractionPrompt.build(pool);
         Map<Integer, BigDecimal> lastValues = loadLastValues();
         if (doubleRead) {
-            return parseDouble(bytes, mimeType, prompt, pool, categoryId, ctx, lastValues);
+            return parseDouble(bytes, mimeType, prompt, pool, categoryId, user, lastValues);
         }
 
         String raw = llmVisionClient.extract(bytes, mimeType, prompt);
         // 原始输出里可能有姓名、医院、指标值，只记长度，不落内容
         log.info("抽取完成: engine={}, chars={}", llmVisionClient.displayName(), raw.length());
 
-        return assemble(raw, pool, categoryId, ctx, lastValues);
+        return assemble(raw, pool, categoryId, user, lastValues);
     }
 
     /**
@@ -106,7 +107,7 @@ public class ReportExtractionService {
      */
     private ExtractResultVO parseDouble(byte[] bytes, String mimeType, String prompt,
                                         List<ExamIndicator> pool, Integer categoryId,
-                                        ReferenceRangeService.UserContext ctx,
+                                        User user,
                                         Map<Integer, BigDecimal> lastValues) {
         CompletableFuture<String> first = CompletableFuture.supplyAsync(
                 () -> llmVisionClient.extract(bytes, mimeType, prompt));
@@ -122,11 +123,11 @@ public class ReportExtractionService {
             log.warn("精读的两次调用有一路失败，退化为单读: {}", e.getMessage());
             String single = safeJoin(first, second);
             if (single == null) throw new BusinessException("模型调用失败，请稍后重试");
-            return assemble(single, pool, categoryId, ctx, lastValues);
+            return assemble(single, pool, categoryId, user, lastValues);
         }
 
-        ExtractResultVO vo1 = safeAssemble(raw1, pool, categoryId, ctx, lastValues);
-        ExtractResultVO vo2 = safeAssemble(raw2, pool, categoryId, ctx, lastValues);
+        ExtractResultVO vo1 = safeAssemble(raw1, pool, categoryId, user, lastValues);
+        ExtractResultVO vo2 = safeAssemble(raw2, pool, categoryId, user, lastValues);
         if (vo1 == null && vo2 == null) throw new BusinessException("模型返回的 JSON 无法解析");
         if (vo1 == null) return vo2;
         if (vo2 == null) return vo1;
@@ -186,10 +187,10 @@ public class ReportExtractionService {
     }
 
     private ExtractResultVO safeAssemble(String raw, List<ExamIndicator> pool, Integer categoryId,
-                                         ReferenceRangeService.UserContext ctx,
+                                         User user,
                                          Map<Integer, BigDecimal> lastValues) {
         try {
-            return assemble(raw, pool, categoryId, ctx, lastValues);
+            return assemble(raw, pool, categoryId, user, lastValues);
         } catch (Exception e) {
             log.warn("精读有一路结果无法解析: {}", e.getMessage());
             return null;
@@ -197,13 +198,24 @@ public class ReportExtractionService {
     }
 
     private ExtractResultVO assemble(String raw, List<ExamIndicator> pool, Integer categoryId,
-                                     ReferenceRangeService.UserContext ctx,
+                                     User user,
                                      Map<Integer, BigDecimal> lastValues) {
         JsonNode root = readJson(raw);
+        LocalDate date = null;
+        String rawDate = text(root, "examDate");
+        if (rawDate != null && rawDate.length() >= 10) {
+            try {
+                date = LocalDate.parse(rawDate.substring(0, 10));
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // 无效模型日期留给校对页，保存时仍须通过日期校验。
+            }
+        }
+        var ctx = ReferenceRangeService.UserContext.of(user, date);
+
 
         ExtractResultVO vo = new ExtractResultVO();
         vo.setCategoryId(categoryId);
-        vo.setExamDate(text(root, "examDate"));
+        vo.setExamDate(date == null ? null : rawDate);
         vo.setHospital(text(root, "hospital"));
         vo.setEngine(llmVisionClient.displayName());
         vo.setCandidates(new ArrayList<>());
@@ -237,7 +249,7 @@ public class ReportExtractionService {
                 // 未匹配行同样要把 "0.15 mmol/L" 拆成数值 + 单位，方便人工判断
                 String displayValue = rawValue;
                 String displayUnit = rawUnit;
-                if (rawValue != null) {
+                if (rawValue != null && parseNumber(rawValue) == null) {
                     Matcher vm = VALUE_WITH_UNIT.matcher(rawValue.trim());
                     if (vm.matches()) {
                         displayValue = vm.group(1);
@@ -312,13 +324,30 @@ public class ReportExtractionService {
 
         if (value == null) {
             c.setValueText(rawValue);
+            c.setUnit(unitText == null ? indicator.getUnit() : unitText);
+            var unit = UnitNormalizer.normalize(unitText, indicator.getUnit());
+            if (unit.factor() == null || unit.converted()) {
+                warnings.add("限定结果无法自动换算，请按目标单位人工核对");
+            }
+            if ("number".equals(indicator.getValueType())) {
+                warnings.add("结果含限定符或非数值，将保留原文，不作为精确数值绘图");
+            }
         } else {
             UnitNormalizer.Result unit = UnitNormalizer.normalize(unitText, indicator.getUnit());
+            if (unit.factor() == null) {
+                // 不可换算的原始数值不能当作目标单位写入趋势。
+                c.setValueText(rawValue);
+                c.setUnit(unitText);
+                c.setWarning(unit.warning());
+                c.setRefText(text(item, "refText"));
+                c.setIsAbnormal(0);
+                return c;
+            }
             if (unit.converted()) {
-                // 数值和参考区间必须一起换算，否则异常判定会错位
+                // 仅报告区间与原值同单位，规则与默认区间已经是目标单位
                 value = value.multiply(unit.factor());
-                if (range[0] != null) range[0] = range[0].multiply(unit.factor());
-                if (range[1] != null) range[1] = range[1].multiply(unit.factor());
+                if ("report".equals(resolved.source()) && range[0] != null) range[0] = range[0].multiply(unit.factor());
+                if ("report".equals(resolved.source()) && range[1] != null) range[1] = range[1].multiply(unit.factor());
             }
             if (unit.warning() != null) {
                 warnings.add(unit.warning());
@@ -438,7 +467,6 @@ public class ReportExtractionService {
     static BigDecimal parseNumber(String raw) {
         if (raw == null) return null;
         String cleaned = raw.replaceAll("[,，\\s]", "")
-                .replaceAll("^[<>≤≥＜＞]=?", "")
                 .replaceAll("[↑↓*#]", "");
         if (cleaned.isEmpty()) return null;
         try {

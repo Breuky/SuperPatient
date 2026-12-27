@@ -24,6 +24,7 @@ class ToolBox:
         self.token = token
         self.timeout = timeout
         self.trace = []
+        self.sources = {}
 
     # ---------- 工具定义（给模型看） ----------
     SCHEMAS = [
@@ -191,11 +192,22 @@ class ToolBox:
         except Exception as e:  # noqa: BLE001
             ok = False
             result = {"error": "工具执行失败: %s" % e}
+        if ok and isinstance(result, dict):
+            if name == "get_record":
+                self._cite(result.get("record_id"), result.get("exam_date"))
+            elif name in ("get_trend", "list_records"):
+                for row in result.get("points", result.get("records", [])):
+                    self._cite(row.get("record_id"), row.get("date"))
         self.trace.append({
             "tool": name, "args": args or {},
             "ms": int((time.time() - started) * 1000), "ok": ok,
         })
         return json.dumps(result, ensure_ascii=False)
+
+    def _cite(self, record_id, date):
+        # 只从接口响应取证，不采信模型生成的记录编号。
+        if type(record_id) is int and record_id > 0 and date:
+            self.sources[record_id] = str(date)[:10]
 
     def _get(self, path):
         req = urllib.request.Request(self.java_base + path, headers={"token": self.token})
@@ -258,8 +270,8 @@ class ToolBox:
                 "indicator": v.get("indicatorName"),
                 "value": v.get("valueDecimal") if v.get("valueDecimal") is not None else v.get("valueText"),
                 "unit": v.get("unit"),
-                "ref_min": v.get("refMin"),
-                "ref_max": v.get("refMax"),
+                "ref_min": v.get("normalMin", v.get("refMin")),
+                "ref_max": v.get("normalMax", v.get("refMax")),
                 "ref_text": v.get("refText"),
                 "is_abnormal": v.get("isAbnormal"),
             })
@@ -280,7 +292,7 @@ class ToolBox:
         return {
             "indicator": (data.get("indicator") or {}).get("name"),
             "unit": (data.get("indicator") or {}).get("unit"),
-            "points": [{"date": p.get("examDate"), "value": p.get("value"), "is_abnormal": p.get("isAbnormal")}
+            "points": [{"record_id": p.get("recordId"), "date": p.get("examDate"), "value": p.get("value"), "is_abnormal": p.get("isAbnormal")}
                        for p in points],
         }
 

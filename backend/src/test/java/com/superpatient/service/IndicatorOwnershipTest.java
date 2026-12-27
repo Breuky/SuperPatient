@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class IndicatorOwnershipTest {
+    @Mock private org.springframework.context.ApplicationEventPublisher events;
 
     private static final long ME = 1L;
     private static final long OTHER = 2L;

@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="open" title="识别结果校对" width="920px" append-to-body>
+  <el-dialog v-model="open" title="识别结果校对" width="min(920px, 96vw)" append-to-body>
     <el-alert
       type="info"
       :closable="false"
@@ -20,7 +20,7 @@
         </el-table-column>
         <el-table-column label="指标" min-width="150">
           <template #default="{ row }">
-            <div>{{ row.indicatorName }}</div>
+            <div><small v-if="row.page">第 {{ row.page }} 页 · </small>{{ row.indicatorName }}</div>
             <div class="raw" v-if="row.rawName && row.rawName !== row.indicatorName">
               原文：{{ row.rawName }}
             </div>
@@ -37,15 +37,17 @@
         <el-table-column label="参考区间" width="180">
           <template #default="{ row }">
             <div class="range">
-              <el-input v-model="row.refMin" size="small" placeholder="下限" />
+              <el-input v-model="row.refMin" @input="markEdited(row)" size="small" placeholder="下限" />
               <span>~</span>
-              <el-input v-model="row.refMax" size="small" placeholder="上限" />
+              <el-input v-model="row.refMax" @input="markEdited(row)" size="small" placeholder="上限" />
             </div>
           </template>
         </el-table-column>
         <el-table-column label="判定" width="80" align="center">
           <template #default="{ row }">
-            <el-tag v-if="abnormalOf(row) === 1" type="danger" size="small">偏高</el-tag>
+            <el-tag v-if="num(row.valueInput) == null || (num(row.refMin) == null && num(row.refMax) == null)"
+              type="info" size="small">未判定</el-tag>
+            <el-tag v-else-if="abnormalOf(row) === 1" type="danger" size="small">偏高</el-tag>
             <el-tag v-else-if="abnormalOf(row) === 2" class="tag-low" size="small">偏低</el-tag>
             <el-tag v-else type="info" size="small">正常</el-tag>
           </template>
@@ -74,6 +76,7 @@
     <template v-if="extras.length">
       <div class="section-title">未匹配 {{ extras.length }} 项（指标库里没有，可手动指定）</div>
       <el-table :data="extras" size="small" border>
+        <el-table-column prop="page" label="页" width="48" />
         <el-table-column width="46" align="center">
           <template #default="{ row }"><el-checkbox v-model="row.use" /></template>
         </el-table-column>
@@ -143,8 +146,8 @@
 </template>
 
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElCol, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElRow, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import { indicatorApi } from '@/api/indicator'
 
 const props = defineProps({
@@ -195,7 +198,7 @@ watch(() => [props.visible, props.result], () => {
 function num(v) {
   if (v === '' || v === null || v === undefined) return null
   const n = Number(v)
-  return Number.isNaN(n) ? null : n
+  return Number.isFinite(n) ? n : null
 }
 
 /* ---------------- 未匹配项 → 建成用户自己的指标 ---------------- */
@@ -269,12 +272,30 @@ function abnormalOf(row) {
   return 0
 }
 
+function markEdited(row) {
+  row.refSource = 'report'
+  row.refText = null
+}
+
 function handleApply() {
+  const picked = [...rows.value, ...extras.value].filter(r => r.use && r.indicatorId)
+  if (picked.some(row => row.warning?.includes('无法自动换算'))) {
+    return ElMessage.warning('有单位不兼容的结果，请取消勾选并按指标单位手动录入')
+  }
+  if (extras.value.some(row => row.use && row.indicatorId && row.rawUnit &&
+      props.indicators.find(i => i.id === row.indicatorId)?.unit !== row.rawUnit)) {
+    return ElMessage.warning('未匹配项的单位与目标指标不一致，请手动核对后录入')
+  }
+  if (picked.some(r => !String(r.valueInput ?? '').trim() ||
+      [r.refMin, r.refMax].some(v => v != null && v !== '' && !Number.isFinite(Number(v))))) {
+    return ElMessage.warning('请检查已选行的结果与区间')
+  }
   const items = []
   const push = (row) => {
     if (!row.indicatorId) return
     const item = {
       indicatorId: row.indicatorId,
+      refSource: row.refSource || null,
       rawName: row.rawName || null,
       rawUnit: row.rawUnit || null,
       refText: row.refText || null
@@ -295,6 +316,12 @@ function handleApply() {
   rows.value.filter(r => r.use).forEach(push)
   extras.value.filter(r => r.use && r.indicatorId).forEach(push)
 
+  if (new Set(items.map(i => i.indicatorId)).size !== items.length) {
+    return ElMessage.warning('同一指标只能选择一个结果')
+  }
+  if (items.some(i => i.refMin != null && i.refMax != null && i.refMin > i.refMax)) {
+    return ElMessage.warning('请检查参考区间上下限')
+  }
   emit('apply', items)
   open.value = false
 }

@@ -28,8 +28,12 @@ public class FocusIndicatorService {
 
     public List<IndicatorVO> list() {
         List<IndicatorVO> result = new ArrayList<>();
-        for (Integer id : listIds()) {
-            ExamIndicator ind = indicatorMapper.findById(id);
+        var ids = listIds();
+        if (ids.isEmpty()) return result;
+        var pool = indicatorMapper.findByIds(ids).stream().filter(i -> i.isVisibleTo(CurrentHolder.getCurrentId()))
+                .collect(java.util.stream.Collectors.toMap(ExamIndicator::getId, i -> i));
+        for (Integer id : ids) {
+            ExamIndicator ind = pool.get(id);
             if (ind == null || ind.getStatus() == null || ind.getStatus() != 1) continue;
             IndicatorVO vo = new IndicatorVO();
             vo.setId(ind.getId());

@@ -17,6 +17,8 @@
 </template>
 
 <script setup>
+import { ElButton, ElIcon } from 'element-plus'
+import { ArrowLeft } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 
 const props = defineProps({

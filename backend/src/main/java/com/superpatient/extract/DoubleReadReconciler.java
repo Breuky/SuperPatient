@@ -126,11 +126,11 @@ public final class DoubleReadReconciler {
             }
 
             Arbitration arb = resolution == null ? null : resolution.get(key);
-            if (arb != null && arb.value() != null) {
-                chosen.setValueDecimal(arb.value());
-                chosen.setValueText(null);
+            // 数字仲裁不能表达限定符或文本结果。保留原文，交给人工校对。
+            if (x != null && x.getValueText() != null || y != null && y.getValueText() != null) {
+                arb = null;
+                chosen = x != null && x.getValueText() != null ? x : y;
             }
-
             ExtractResultVO.Conflict conflict = new ExtractResultVO.Conflict();
             conflict.setFirst(x == null ? null : x.getValueDecimal());
             conflict.setSecond(y == null ? null : y.getValueDecimal());
@@ -141,6 +141,7 @@ public final class DoubleReadReconciler {
             chosen.setConflict(conflict);
 
             if (arb != null && arb.value() != null) {
+                chosen.setValueDecimal(arb.value());
                 chosen.setWarning(joinWarning(chosen.getWarning(), "精读仲裁：" + arb.reason()));
             } else {
                 chosen.setWarning(joinWarning(chosen.getWarning(),
@@ -204,7 +205,7 @@ public final class DoubleReadReconciler {
         if (resolution != null && !resolution.isEmpty()) {
             merged.forEach((key, u) -> {
                 Arbitration arb = resolution.get(key);
-                if (arb != null && arb.value() != null) {
+                if (arb != null && arb.value() != null && parseValue(u.getRawValue()) != null) {
                     u.setRawValue(arb.value().toPlainString());
                 }
             });
@@ -221,12 +222,11 @@ public final class DoubleReadReconciler {
         return map;
     }
 
-    /** "<0.04" "3.2↑" 这类原文清洗成数值，解析不出就返回 null */
+    /** 只解析明确的读数，比较符不能剥离。 */
     static BigDecimal parseValue(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String cleaned = raw.trim()
                 .replaceAll("[,，\\s]", "")
-                .replaceAll("^[<>≤≥＜＞]=?", "")
                 .replaceAll("[↑↓*#]", "");
         if (cleaned.isEmpty()) return null;
         try {
