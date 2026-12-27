@@ -167,6 +167,7 @@ import { focusApi } from '@/api/focus'
 import IndicatorInput from '@/components/IndicatorInput.vue'
 import ExtractReviewDialog from '@/components/ExtractReviewDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import { valuesForSave } from '@/utils/records'
 import { now } from '@/utils/date'
 import { fileUrl } from '@/utils/file'
 
@@ -339,7 +340,6 @@ async function handleSave() {
       }
     }
 
-    const values = Object.values(valueMap).filter(v => v && (v.valueDecimal != null || v.valueText))
     const changedDay = isEdit.value && originalDay !== form.examDate.slice(0, 10)
     const data = {
       ...form,
@@ -347,8 +347,7 @@ async function handleSave() {
       imageUrl: keepImage.value
         ? (uploadedUrl.value || null)
         : (selectedFile.value ? null : (uploadedUrl.value || null)),
-      values: values.map(v => changedDay && v.refSource && v.refSource !== 'report'
-        ? { ...v, refMin: null, refMax: null, refText: null } : v)
+      values: valuesForSave(valueMap, changedDay)
     }
 
     if (isEdit.value) {

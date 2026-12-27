@@ -51,6 +51,35 @@ jobs:
           path: backend/target/surefire-reports/
           retention-days: 7
 
+  mysql:
+    name: 记录与随访集成测试
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test-only
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: 初始化临时数据库并测试
+        env:
+          SP_TEST_PORT: 3307
+          SP_TEST_PASSWORD: test-only
+        run: |
+          MYSQL_PWD="$SP_TEST_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -P "$SP_TEST_PORT" -uroot --default-character-set=utf8mb4 < schema.sql
+          mvn -B -f backend/pom.xml -Dtest=RecordMysqlTest test
+
   frontend:
     name: 前端 · 构建
     runs-on: ubuntu-latest
@@ -68,6 +97,10 @@ jobs:
       - name: 安装依赖
         working-directory: frontend/Web
         run: npm ci
+
+      - name: 前端回归测试
+        working-directory: frontend/Web
+        run: npm test
 
       - name: 构建
         working-directory: frontend/Web
