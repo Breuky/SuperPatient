@@ -10,6 +10,8 @@
 </template>
 
 <script setup>
+import { ElIcon } from 'element-plus'
+import { Files, Search, TrendCharts } from '@element-plus/icons-vue'
 defineProps({
   title: { type: String, default: '还没有数据' },
   description: { type: String, default: '' },

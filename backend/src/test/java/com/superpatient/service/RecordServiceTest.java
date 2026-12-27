@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class RecordServiceTest {
+    @Mock private org.springframework.context.ApplicationEventPublisher events;
 
     @Mock private RecordMapper recordMapper;
     @Mock private ValueMapper valueMapper;

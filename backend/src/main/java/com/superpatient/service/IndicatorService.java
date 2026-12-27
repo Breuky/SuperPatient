@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class IndicatorService {
 
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final IndicatorMapper indicatorMapper;
 
     public List<IndicatorDetailVO> list(Integer categoryId, Long userId) {
@@ -76,7 +77,9 @@ public class IndicatorService {
     @Transactional
     public boolean updateStatus(Integer id, Integer status, Long userId) {
         requireWritable(id, userId);
-        return indicatorMapper.updateStatus(id, status) > 0;
+        if (indicatorMapper.updateStatus(id, status) == 0) return false;
+        events.publishEvent(new HistoryChanged(userId, java.util.Set.of(id)));
+        return true;
     }
 
     @Transactional

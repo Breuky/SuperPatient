@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.superpatient.mapper.FollowUpMapper">
 
-    <select id="findHistory" resultType="com.superpatient.dto.FollowUpSource">
+    <sql id="history">
         SELECT v.indicator_id AS indicatorId,
                i.name        AS indicatorName,
                i.unit        AS unit,
@@ -15,7 +15,18 @@
           AND v.value_decimal IS NOT NULL
           AND i.status = 1
           AND (i.owner_id = 0 OR i.owner_id = #{userId})
-        ORDER BY v.indicator_id, r.exam_date DESC
+    </sql>
+
+    <select id="findHistory" resultType="com.superpatient.dto.FollowUpSource">
+        <include refid="history"/>
+        ORDER BY v.indicator_id, r.exam_date DESC, r.id DESC
+    </select>
+
+    <select id="findAffected" resultType="com.superpatient.dto.FollowUpSource">
+        <include refid="history"/>
+        AND v.indicator_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY v.indicator_id, r.exam_date DESC, r.id DESC
     </select>
 
     <insert id="upsert">
@@ -24,6 +35,9 @@
         VALUES
             (#{userId}, #{indicatorId}, #{lastExamDate}, #{intervalDays}, #{dueDate}, #{priority}, #{reason}, 'pending')
         ON DUPLICATE KEY UPDATE
+            note = IF(reason = VALUES(reason) AND last_exam_date = VALUES(last_exam_date), note, NULL),
+            status = IF(status = 'done' AND last_exam_date != VALUES(last_exam_date), 'pending', status),
+            last_exam_date = VALUES(last_exam_date),
             interval_days = VALUES(interval_days),
             priority      = VALUES(priority),
             reason        = VALUES(reason)
@@ -33,6 +47,11 @@
         UPDATE follow_up
         SET status = 'done'
         WHERE user_id = #{userId} AND indicator_id = #{indicatorId} AND status = 'pending'
+    </update>
+
+    <update id="closeOtherDueDates">
+        DELETE FROM follow_up WHERE user_id = #{userId} AND indicator_id = #{indicatorId}
+          AND status = 'pending' AND due_date != #{dueDate}
     </update>
 
     <update id="closeStale">
@@ -64,7 +83,7 @@
     </select>
 
     <update id="updateNote">
-        UPDATE follow_up SET note = #{note} WHERE id = #{id}
+        UPDATE follow_up SET note = #{note} WHERE id = #{id} AND reason = #{reason} AND status = 'pending'
     </update>
 
     <update id="updateStatus">

@@ -168,6 +168,8 @@
 </template>
 
 <script setup>
+import { ElAlert, ElButton, ElCard, ElDialog, ElEmpty, ElIcon, ElInput, ElTag } from 'element-plus'
+import { Loading } from '@element-plus/icons-vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { insightApi } from '@/api/insight'
 import { memoryApi } from '@/api/memory'

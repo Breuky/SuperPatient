@@ -69,6 +69,7 @@
 </template>
 
 <script setup>
+import { ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'

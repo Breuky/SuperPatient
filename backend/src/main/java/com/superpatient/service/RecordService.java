@@ -27,6 +27,7 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class RecordService {
 
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final RecordMapper recordMapper;
     private final ValueMapper valueMapper;
     private final UserMapper userMapper;
@@ -58,11 +59,12 @@ public class RecordService {
 
         List<ExamValue> rawValues = valueMapper.findByRecordId(record.getId());
         List<Integer> indicatorIds = rawValues.stream().map(ExamValue::getIndicatorId).distinct().toList();
+        var definitions = definitions(indicatorIds);
         var resolvedRanges = referenceRangeService.resolveBatch(indicatorIds, ctx);
 
         List<ValueVO> valueVOs = new ArrayList<>();
         for (ExamValue v : rawValues) {
-            ExamIndicator ind = indicatorMapper.findById(v.getIndicatorId());
+            ExamIndicator ind = definitions.get(v.getIndicatorId());
             ValueVO vvo = new ValueVO();
             vvo.setId(v.getId());
             vvo.setIndicatorId(v.getIndicatorId());
@@ -125,11 +127,13 @@ public class RecordService {
 
         ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
                 userMapper.findById(userId), toLocalDate(record.getExamDate()));
-        List<ExamValue> values = buildValues(record.getId(), request.getValues(), ctx, userId, record.getCategoryId());
+        var definitions = loadDefinitions(request.getValues());
+        List<ExamValue> values = buildValues(record.getId(), request.getValues(), ctx, userId, record.getCategoryId(), definitions);
         if (!values.isEmpty()) {
             valueMapper.batchInsert(values);
         }
 
+        notifyChanges(userId, definitions.keySet());
         long abnormalCount = values.stream().filter(v -> v.getIsAbnormal() != 0).count();
 
         RecordCreateVO vo = new RecordCreateVO();
@@ -141,7 +145,7 @@ public class RecordService {
 
         List<ValueBriefVO> briefs = new ArrayList<>();
         for (ExamValue v : values) {
-            ExamIndicator ind = indicatorMapper.findById(v.getIndicatorId());
+            ExamIndicator ind = definitions.get(v.getIndicatorId());
             ValueBriefVO b = new ValueBriefVO();
             b.setIndicatorId(v.getIndicatorId());
             b.setIndicatorName(ind != null ? ind.getName() : null);
@@ -171,6 +175,7 @@ public class RecordService {
         record.setNotes(request.getNotes());
         record.setImageUrl(request.getImageUrl());
         recordMapper.update(record);
+        var affected = existingIndicators(id);
 
         if (request.getValues() != null) {
             valueMapper.deleteByRecordId(id);
@@ -178,11 +183,13 @@ public class RecordService {
                     ? record.getExamDate() : existing.getExamDate();
             ReferenceRangeService.UserContext ctx = ReferenceRangeService.UserContext.of(
                     userMapper.findById(existing.getUserId()), toLocalDate(examDate));
-            List<ExamValue> values = buildValues(id, request.getValues(), ctx, existing.getUserId(), existing.getCategoryId());
+            List<ExamValue> values = buildValues(id, request.getValues(), ctx, existing.getUserId(), existing.getCategoryId(), loadDefinitions(request.getValues()));
+            values.forEach(v -> affected.add(v.getIndicatorId()));
             if (!values.isEmpty()) {
                 valueMapper.batchInsert(values);
             }
         }
+        notifyChanges(existing.getUserId(), affected);
         return true;
     }
 
@@ -191,7 +198,34 @@ public class RecordService {
         ExamRecord existing = recordMapper.findById(id);
         if (existing == null) return false;
         checkOwnership(existing);
-        return recordMapper.deleteById(id) > 0;
+        var affected = existingIndicators(id);
+        if (recordMapper.deleteById(id) == 0) return false;
+        notifyChanges(existing.getUserId(), affected);
+        return true;
+    }
+
+    private java.util.Set<Integer> existingIndicators(Long recordId) {
+        return valueMapper.findByRecordId(recordId).stream().map(ExamValue::getIndicatorId)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private void notifyChanges(Long userId, java.util.Set<Integer> ids) {
+        if (!ids.isEmpty()) events.publishEvent(new HistoryChanged(userId, java.util.Set.copyOf(ids)));
+    }
+
+    private Map<Integer, ExamIndicator> definitions(List<Integer> ids) {
+        return ids.isEmpty() ? Map.of() : indicatorMapper.findByIds(ids).stream()
+                .collect(java.util.stream.Collectors.toMap(ExamIndicator::getId, it -> it));
+    }
+
+    private Map<Integer, ExamIndicator> loadDefinitions(List<ValueItem> items) {
+        if (items == null) return Map.of();
+        if (items.stream().anyMatch(it -> it == null || it.getIndicatorId() == null)) {
+            throw new BusinessException("检查指标不能为空");
+        }
+        var ids = items.stream().map(ValueItem::getIndicatorId).distinct().toList();
+        if (ids.size() != items.size()) throw new BusinessException("同一次检查不能重复录入同一指标");
+        return definitions(ids);
     }
 
     /**
@@ -204,20 +238,11 @@ public class RecordService {
     }
 
     private List<ExamValue> buildValues(Long recordId, List<ValueItem> items,
-                                        ReferenceRangeService.UserContext ctx, Long userId, Integer categoryId) {
+                                        ReferenceRangeService.UserContext ctx, Long userId, Integer categoryId,
+                                        Map<Integer, ExamIndicator> pool) {
         List<ExamValue> values = new ArrayList<>();
         if (items == null) return values;
-
-        if (items.stream().anyMatch(it -> it == null || it.getIndicatorId() == null)) {
-            throw new BusinessException("检查指标不能为空");
-        }
-        // 一次查回全部指标定义 + 一次算完全部区间：20 个指标从 41 次查询降到 3 次
-        List<Integer> ids = items.stream().map(ValueItem::getIndicatorId)
-                .filter(java.util.Objects::nonNull).distinct().toList();
-        if (ids.size() != items.size()) throw new BusinessException("同一次检查不能重复录入同一指标");
-        Map<Integer, ExamIndicator> pool = ids.isEmpty() ? Map.of()
-                : indicatorMapper.findByIds(ids).stream()
-                    .collect(java.util.stream.Collectors.toMap(ExamIndicator::getId, it -> it));
+        var ids = pool.keySet();
         Map<Integer, ReferenceRangeService.Resolved> resolved = ids.isEmpty() ? Map.of()
                 : referenceRangeService.resolveBatch(ids, ctx);
 

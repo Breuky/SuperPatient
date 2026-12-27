@@ -47,8 +47,8 @@
 </template>
 
 <script setup>
+import { ElButton, ElCard, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessageBox, ElTable, ElTableColumn } from 'element-plus'
 import { ref, reactive, onMounted } from 'vue'
-import { ElMessageBox } from 'element-plus'
 import { categoryApi } from '@/api/category'
 import PageHeader from '@/components/PageHeader.vue'
 

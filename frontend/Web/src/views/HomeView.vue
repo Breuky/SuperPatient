@@ -118,9 +118,9 @@
 </template>
 
 <script setup>
+import { ElButton, ElCard, ElCol, ElDatePicker, ElMessage, ElOption, ElPagination, ElRow, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { recordApi } from '@/api/record'
 import { categoryApi } from '@/api/category'
 import { trendApi } from '@/api/trend'
@@ -185,12 +185,13 @@ function goRecord(row) { router.push('/records/' + row.id) }
 
 async function loadSummary() {
   try {
-    const [t, f, fu] = await Promise.all([
+    const [t, f, fu] = await Promise.allSettled([
       trendApi.getTrendable(), focusApi.list(), followUpApi.list()
     ])
-    indicatorCount.value = (t.data || []).length
-    focusCount.value = (f.data || []).length
-    followUps.value = fu.data || []
+    if (t.status === 'fulfilled') indicatorCount.value = t.value.data.length
+    if (f.status === 'fulfilled') focusCount.value = f.value.data.length
+    if (fu.status === 'fulfilled') followUps.value = fu.value.data || []
+    else ElMessage.warning('随访提醒暂时无法加载')
   } catch (e) { console.error(e) }
 }
 

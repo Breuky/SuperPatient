@@ -108,14 +108,13 @@
 </template>
 
 <script setup>
+import { ElButton, ElCard, ElDescriptions, ElDescriptionsItem, ElImage, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElTag, ElTooltip } from 'element-plus'
 import { fileUrl } from '@/utils/file'
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
 import { recordApi } from '@/api/record'
 import AgentChat from '@/components/AgentChat.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import { ElMessage } from 'element-plus'
 
 const route = useRoute()
 const router = useRouter()

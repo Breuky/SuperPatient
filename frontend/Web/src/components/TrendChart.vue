@@ -7,7 +7,12 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+
+echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const props = defineProps({
   indicator: { type: Object, default: null },
@@ -125,15 +130,13 @@ function buildOption() {
     grid: { top: 30, right: 20, bottom: 35, left: 60 },
     tooltip: {
       trigger: 'axis',
+      renderMode: 'richText',
       formatter(list) {
         const idx = list?.[0]?.dataIndex ?? 0
         const pt = points[idx]
         if (!pt) return ''
-        const flag = pt.isAbnormal === 1 ? ' <span style="color:#FA5151">↑ 偏高</span>'
-          : pt.isAbnormal === 2 ? ' <span style="color:#1890FF">↓ 偏低</span>' : ''
-        return `<div style="color:#999;font-size:12px">${pt.examDate}</div>`
-          + `<div style="margin-top:4px">${name}: <b>${pt.value}</b> ${unit}${flag}</div>`
-          + `<div style="color:#909399;font-size:12px">参考区间: ${refLabel(pt)}</div>`
+        const flag = pt.isAbnormal === 1 ? ' ↑ 偏高' : pt.isAbnormal === 2 ? ' ↓ 偏低' : ''
+        return [pt.examDate, name + ' ' + pt.value + ' ' + unit + flag, '参考区间 ' + refLabel(pt)].join('\n')
       }
     },
     xAxis: {
@@ -159,9 +162,9 @@ function buildOption() {
 
 function initChart() {
   if (!chartRef.value || !hasData.value) return
-  if (chart) chart.dispose()
-  chart = echarts.init(chartRef.value)
-  chart.setOption(buildOption())
+  chart ??= echarts.init(chartRef.value)
+  chart.resize()
+  chart.setOption(buildOption(), { notMerge: true })
 }
 
 function handleResize() {
@@ -176,7 +179,7 @@ onMounted(() => {
 let unwatch = null
 unwatch = watch(() => [props.points, props.indicator], () => {
   initChart()
-}, { deep: true })
+}, { deep: true, flush: 'post' })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)

@@ -67,6 +67,7 @@
 </template>
 
 <script setup>
+import { ElCard, ElCheckbox, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { trendApi } from '@/api/trend'
 import { focusApi } from '@/api/focus'

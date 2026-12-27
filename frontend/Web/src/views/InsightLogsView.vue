@@ -131,6 +131,7 @@
 </template>
 
 <script setup>
+import { ElButton, ElCard, ElCol, ElRow, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { ref, computed, onMounted } from 'vue'
 import { insightApi } from '@/api/insight'
 import PageHeader from '@/components/PageHeader.vue'

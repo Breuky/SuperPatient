@@ -143,8 +143,8 @@
 </template>
 
 <script setup>
+import { ElAlert, ElButton, ElCheckbox, ElCol, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElRow, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import { indicatorApi } from '@/api/indicator'
 
 const props = defineProps({

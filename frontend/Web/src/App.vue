@@ -1,6 +1,7 @@
 <template>
+  <el-config-provider :locale="zhCn">
   <div v-if="isLoginPage" class="login-wrapper">
-    <router-view />
+    <router-view :key="route.path" />
   </div>
 
   <el-container v-else class="app-shell">
@@ -61,13 +62,17 @@
       </el-aside>
 
       <el-main class="app-main">
-        <router-view />
+        <router-view :key="route.path" />
       </el-main>
     </el-container>
   </el-container>
+  </el-config-provider>
 </template>
 
 <script setup>
+import { ElAside, ElButton, ElConfigProvider, ElContainer, ElHeader, ElIcon, ElMain, ElMenu, ElMenuItem } from 'element-plus'
+import { ChatDotRound, Document, FolderOpened, List, TrendCharts, UserFilled } from '@element-plus/icons-vue'
+import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -76,7 +81,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
-const isLoginPage = computed(() => route.path === '/login')
+const isLoginPage = computed(() => Boolean(route.meta.guest))
 const user = computed(() => auth.user)
 const initial = computed(() => {
   const name = auth.user?.nickname || auth.user?.username || '?'

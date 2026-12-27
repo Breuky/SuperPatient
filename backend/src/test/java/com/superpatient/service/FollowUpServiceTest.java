@@ -31,6 +31,13 @@ class FollowUpServiceTest {
     private static final long USER = 1L;
 
     @Test
+    void deletedIndicatorClosesPendingEvenWithoutHistory() {
+        followUpService.onHistoryChanged(new HistoryChanged(USER, java.util.Set.of(9)));
+        verify(followUpMapper).closeAllPending(USER, 9);
+        verify(followUpMapper, never()).findHistory(USER);
+    }
+
+    @Test
     void noReminderWhenLatestIsNormal() {
         LocalDate today = LocalDate.now();
         when(followUpMapper.findHistory(USER)).thenReturn(List.of(

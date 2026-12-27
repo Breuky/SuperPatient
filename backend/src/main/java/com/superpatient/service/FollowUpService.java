@@ -39,10 +39,34 @@ public class FollowUpService {
     private final FollowUpMapper followUpMapper;
     private final InsightService insightService;
 
+    // 旧数据库在首次读取时补齐。之后仅在写入时更新，缓存淘汰只触发一次重新核对。
+    private final Map<Long, Boolean> initialized = java.util.Collections.synchronizedMap(
+            new LinkedHashMap<>(128, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<Long, Boolean> entry) {
+                    return size() > 4096;
+                }
+            });
+    private final java.util.Set<Long> generating = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @Transactional
     public List<FollowUpVO> list(Long userId) {
-        refresh(userId);
+        if (!initialized.containsKey(userId)) {
+            refresh(userId);
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override public void afterCommit() { initialized.put(userId, true); }
+                        });
+            }
+        }
         List<FollowUpVO> items = followUpMapper.findPending(userId);
-        enrichNote(items);
+        if (items.stream().anyMatch(v -> v.getNote() == null || v.getNote().isBlank()) && generating.add(userId)) {
+            Thread.startVirtualThread(() -> {
+                try { enrichNote(items); }
+                catch (Exception e) { log.warn("随访文案暂不可用，保留规则说明"); }
+                finally { generating.remove(userId); }
+            });
+        }
         return items;
     }
 
@@ -74,8 +98,7 @@ public class FollowUpService {
         for (FollowUpVO v : missing) {
             String note = notes.get(v.getIndicatorName());
             if (note == null || note.isBlank()) continue;
-            v.setNote(note);
-            followUpMapper.updateNote(v.getId(), note);
+            followUpMapper.updateNote(v.getId(), note, v.getReason());
         }
     }
 
@@ -93,13 +116,26 @@ public class FollowUpService {
     @Transactional
     public void refresh(Long userId) {
         List<FollowUpSource> rows = followUpMapper.findHistory(userId);
-        if (rows == null || rows.isEmpty()) return;
+        var ids = new java.util.HashSet<Integer>();
+        followUpMapper.findPending(userId).forEach(v -> ids.add(v.getIndicatorId()));
+        reconcile(userId, rows, ids);
+    }
+
+    @org.springframework.context.event.EventListener
+    public void onHistoryChanged(HistoryChanged event) {
+        reconcile(event.userId(), followUpMapper.findAffected(event.userId(), event.ids()), event.ids());
+    }
+
+    private void reconcile(Long userId, List<FollowUpSource> rows, java.util.Set<Integer> affected) {
 
         Map<Integer, List<FollowUpSource>> grouped = new LinkedHashMap<>();
         for (FollowUpSource row : rows) {
             grouped.computeIfAbsent(row.getIndicatorId(), k -> new ArrayList<>()).add(row);
         }
 
+        for (Integer id : affected) {
+            if (!grouped.containsKey(id)) followUpMapper.closeAllPending(userId, id);
+        }
         for (Map.Entry<Integer, List<FollowUpSource>> entry : grouped.entrySet()) {
             List<FollowUpSource> history = entry.getValue();   // SQL 已按日期倒序
             FollowUpSource latest = history.get(0);
@@ -114,7 +150,11 @@ public class FollowUpService {
             followUpMapper.closeStale(userId, entry.getKey(), latest.getExamDate());
 
             int interval = medianIntervalDays(history);
-            if (interval <= 0) continue;
+            if (interval <= 0) {
+                followUpMapper.closeAllPending(userId, entry.getKey());
+                continue;
+            }
+            int median = interval;
 
             int consecutive = leadingAbnormalCount(history);
             int priority = 0;
@@ -130,8 +170,9 @@ public class FollowUpService {
             followUp.setIntervalDays(interval);
             followUp.setDueDate(latest.getExamDate().plusDays(interval));
             followUp.setPriority(priority);
-            followUp.setReason(buildReason(history, interval, consecutive));
+            followUp.setReason(buildReason(history, median, consecutive));
 
+            followUpMapper.closeOtherDueDates(userId, entry.getKey(), followUp.getDueDate());
             followUpMapper.upsert(followUp);
             log.debug("生成随访提醒: userId={} indicator={} due={}", userId, entry.getKey(), followUp.getDueDate());
         }

@@ -155,6 +155,8 @@
 </template>
 
 <script setup>
+import { ElButton, ElCard, ElCheckbox, ElCol, ElDatePicker, ElFormItem, ElIcon, ElInput, ElMessage, ElRadioButton, ElRadioGroup, ElRow, ElTooltip, ElUpload } from 'element-plus'
+import { MagicStick, Upload } from '@element-plus/icons-vue'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { categoryApi } from '@/api/category'
@@ -162,7 +164,6 @@ import { recordApi } from '@/api/record'
 import { fileApi } from '@/api/file'
 import { parseApi } from '@/api/parse'
 import { focusApi } from '@/api/focus'
-import { ElMessage } from 'element-plus'
 import IndicatorInput from '@/components/IndicatorInput.vue'
 import ExtractReviewDialog from '@/components/ExtractReviewDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
